@@ -1,0 +1,196 @@
+// Headless test av Blobb-motoren: henter <script id="engine"> fra index.html og kjører den i Node.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const src = html.match(/<script id="engine">([\s\S]*?)<\/script>/)[1];
+const sandbox = { Math, Object, Array, String, Number, console };
+sandbox.globalThis = sandbox;
+vm.runInNewContext(src, sandbox);
+const { createWorld, CFG, T, massOf } = sandbox.BlobbEngine;
+
+function seeded(seed = 1) { return () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646; }
+const EMPTY = { FOOD_COUNT: 0, VIRUS_COUNT: 0, BOT_COUNT: 0 };
+function setup(cfg = {}) {
+  const w = createWorld({ rng: seeded(7), cfg: { ...EMPTY, ...cfg } });
+  const p = w.addPlayer('A');
+  return { w, p };
+}
+const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
+const total = p => p.cells.reduce((s, c) => s + massOf(c.r), 0);
+
+test('bevegelse: fart = min(d, 2.2*r^-0.45*40)', () => {
+  const { w, p } = setup();
+  w.spawnPlayer(p, 4500, 4500, 100);
+  p.tx = 8000; p.ty = 4500;
+  w.step();
+  near(p.cells[0].x - 4500, 2.2 * Math.pow(100, -0.45) * 40);
+  p.tx = p.cells[0].x + 1; w.step();
+  near(p.cells[0].x, p.tx);
+});
+
+test('splitt: halv masse, boost 780*r^0.0122, avtar med 1/9 per tick', () => {
+  const { w, p } = setup();
+  w.spawnPlayer(p, 4500, 4500, 100);
+  p.tx = 9000; p.ty = 4500; p.speedMul = 0; p.splitQueue = 1;
+  w.step();
+  assert.equal(p.cells.length, 2);
+  for (const c of p.cells) near(c.r, 100 / Math.SQRT2);
+  const child = p.cells[1];
+  const B = 780 * Math.pow(100 / Math.SQRT2, 0.0122);
+  near(child.boost, B * 8 / 9);
+  near(child.x - 4500, B / 9);
+});
+
+test('splitt-grense r >= 59.16 og maks 16 celler (2× og 16× via kø)', () => {
+  let { w, p } = setup();
+  w.spawnPlayer(p, 4500, 4500, 59.1); p.splitQueue = 1; w.step();
+  assert.equal(p.cells.length, 1);
+  ({ w, p } = setup());
+  w.spawnPlayer(p, 4500, 4500, 59.2); p.splitQueue = 1; w.step();
+  assert.equal(p.cells.length, 2);
+  ({ w, p } = setup());
+  w.spawnPlayer(p, 4500, 4500, 200); p.splitQueue = 2; w.step();
+  assert.equal(p.cells.length, 4, 'dobbel-splitt');
+  ({ w, p } = setup());
+  w.spawnPlayer(p, 4500, 4500, 500); p.splitQueue = 4; w.step();
+  assert.equal(p.cells.length, 16, '16-splitt');
+  near(total(p), 2500, 1e-6);
+  p.splitQueue = 1; w.step();
+  assert.equal(p.cells.length, 16);
+});
+
+test('egne celler < 13 tick kolliderer ikke, deretter masseveid stiv push', () => {
+  const { w, p } = setup();
+  w.spawnPlayer(p, 4500, 4500, 100);
+  const b = w.addCell(p, 4550, 4500, 50);
+  p.speedMul = 0;
+  w.step();
+  near(p.cells[0].x, 4500); near(b.x, 4550);
+  for (const c of p.cells) c.born = -20;
+  w.step();
+  const [a] = p.cells;
+  // to retninger per tick som i MultiOgar; større celle flytter seg mindre
+  assert.ok(4500 - a.x > 0 && b.x - 4550 > 4 * (4500 - a.x) * 0.9, `a=${a.x} b=${b.x}`);
+});
+
+test('merge: max(30s, 0.2r) og d < R - r/3', () => {
+  const { w, p } = setup();
+  w.spawnPlayer(p, 4500, 4500, 100);
+  const b = w.addCell(p, 4520, 4500, 50);
+  p.speedMul = 0;
+  for (const c of p.cells) c.born = -(30 * 25 - 2);
+  w.step();
+  assert.equal(p.cells.length, 2, 'ikke merge før tiden');
+  assert.ok(b.x - p.cells[0].x > 100, 'stiv kollisjon før merge-tid');
+  w.step();
+  b.x = p.cells[0].x + 20; b.y = p.cells[0].y;
+  w.step();
+  assert.equal(p.cells.length, 1);
+  near(p.cells[0].r, Math.sqrt(100 * 100 + 50 * 50));
+  assert.ok(b.removed);
+});
+
+test('spising: krever r >= 1.15*r_bytte og d < R - r/3', () => {
+  const mk = rBig => {
+    const { w, p } = setup();
+    const q = w.addPlayer('B');
+    w.spawnPlayer(p, 4500, 4500, rBig); w.spawnPlayer(q, 4500, 4500, 100);
+    p.speedMul = q.speedMul = 0;
+    w.step();
+    return { p, q };
+  };
+  assert.equal(mk(114).q.alive, true);
+  const r = mk(116);
+  assert.equal(r.q.alive, false);
+  near(r.p.cells[0].r, Math.sqrt(116 * 116 + 100 * 100));
+});
+
+test('eject: -42.43² radius², pellet 36.06, cooldown 3 tick', () => {
+  const { w, p } = setup();
+  w.spawnPlayer(p, 4500, 4500, 100);
+  p.tx = 9000; p.ty = 4500; p.speedMul = 0; p.ejectHeld = true;
+  for (let i = 0; i < 6; i++) w.step();
+  assert.equal(w.ejected.length, 2);
+  near(p.cells[0].r, Math.sqrt(100 * 100 - 2 * 42.43 * 42.43));
+  near(w.ejected[0].r, 36.06);
+  for (const e of w.ejected) assert.ok(e.x > 4500);
+});
+
+test('virus: spiser ejecta, skyter nytt virus ved r >= 141.42', () => {
+  const { w } = setup();
+  const v = w.makeNode(T.VIRUS, 4500, 4500, 100); w.viruses.push(v);
+  for (let i = 0; i < 8; i++) {
+    const e = w.makeNode(T.EJECT, 4500, 4500, 36.06); w.setBoost(e, 0, 0); w.ejected.push(e);
+    w.step();
+  }
+  assert.equal(w.viruses.length, 2);
+  near(w.viruses[0].r, 100);
+  assert.ok(w.viruses[1].boost > 0);
+});
+
+test('virus-pop: 200 masse -> 9 celler (potens-av-2), masse bevart; 16 celler = ingen pop', () => {
+  let { w, p } = setup();
+  w.viruses.push(w.makeNode(T.VIRUS, 4500, 4500, 100));
+  w.spawnPlayer(p, 4500, 4500, Math.sqrt(200 * 100)); p.speedMul = 0;
+  w.step();
+  assert.equal(w.viruses.length, 0);
+  assert.equal(p.cells.length, 9);
+  near(total(p), 300, 1e-6);
+  for (const c of p.cells.slice(1)) near(massOf(c.r), 300 / 9, 1e-6);
+  // stor celle: halveringsfordeling, maks 16
+  ({ w, p } = setup());
+  w.viruses.push(w.makeNode(T.VIRUS, 4500, 4500, 100));
+  w.spawnPlayer(p, 4500, 4500, Math.sqrt(3000 * 100)); p.speedMul = 0;
+  w.step();
+  assert.equal(p.cells.length, 16);
+  near(total(p), 3100, 1e-6);
+  ({ w, p } = setup());
+  w.spawnPlayer(p, 2000, 2000, 300);
+  for (let i = 0; i < 15; i++) w.addCell(p, 300 + i * 100, 8000, 40);
+  w.viruses.push(w.makeNode(T.VIRUS, 2000, 2000, 100)); p.speedMul = 0;
+  w.step();
+  assert.equal(p.cells.length, 16);
+  near(p.cells[0].r, Math.sqrt(300 * 300 + 100 * 100));
+});
+
+test('decay hvert sekund (0.2 %) og auto-splitt ved r >= 1500', () => {
+  let { w, p } = setup();
+  w.spawnPlayer(p, 4500, 4500, 1000); p.speedMul = 0;
+  for (let i = 0; i < 25; i++) w.step();
+  near(p.cells[0].r, Math.sqrt(1000 * 1000 * 0.998));
+  ({ w, p } = setup());
+  w.spawnPlayer(p, 4500, 4500, 1501); p.speedMul = 0;
+  w.step();
+  assert.equal(p.cells.length, 2);
+});
+
+test('kartgrense reflekterer boost', () => {
+  const { w } = setup();
+  const e = w.makeNode(T.EJECT, CFG.MAP - 30, 4500, 36.06); w.setBoost(e, 780, 0); w.ejected.push(e);
+  w.step();
+  assert.ok(e.bdx < 0 && e.x <= CFG.MAP - 18.03 + 1e-9);
+});
+
+test('full simulering med 28 boter: stabil, ingen NaN, rask nok', () => {
+  const w = createWorld({ rng: seeded(42) });
+  w.populate();
+  let deaths = 0; w.onDeath = () => deaths++;
+  const t0 = performance.now();
+  const N = 4500; // 3 minutter spilltid
+  for (let i = 0; i < N; i++) w.step();
+  const ms = (performance.now() - t0) / N;
+  for (const n of [...w.cells, ...w.food, ...w.viruses, ...w.ejected]) {
+    assert.ok(Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.r));
+    assert.ok(n.x >= 0 && n.x <= CFG.MAP && n.y >= 0 && n.y <= CFG.MAP);
+  }
+  for (const p of w.players) assert.ok(p.cells.length <= 16);
+  assert.ok(w.food.length > 2000);
+  const top = w.leaderboard[0];
+  console.log(`  ${ms.toFixed(2)} ms/tick, ${deaths} dødsfall, topp: ${top.p.name} ${Math.floor(top.mass)} masse, virus ${w.viruses.length}`);
+  assert.ok(deaths > 0, 'boter bør spise hverandre');
+  assert.ok(top.mass > 200, 'boter bør vokse');
+  assert.ok(ms < 8);
+});

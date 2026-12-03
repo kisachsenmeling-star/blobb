@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Blobb">
+<meta name="theme-color" content="#0b0e1a">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>Blobb</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e1a; color: #eef;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #hud-mass { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top));
+    font-weight: 800; font-size: 18px; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #lb { position: fixed; right: calc(10px + env(safe-area-inset-right)); top: calc(10px + env(safe-area-inset-top));
+    background: rgba(10, 14, 30, .55); border: 1px solid rgba(120, 140, 255, .25); border-radius: 12px;
+    padding: 8px 12px; font-size: 13px; min-width: 130px; pointer-events: none; }
+  #lb h3 { margin: 0 0 4px; font-size: 14px; color: #9fb0ff; letter-spacing: .08em; }
+  #lb ol { margin: 0; padding-left: 20px; }
+  #lb li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
+  #lb li.me { color: #ffd84d; font-weight: 700; }
+  #pad { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom));
+    width: 210px; height: 200px; pointer-events: none; }
+  .btn { position: absolute; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); color: #fff;
+    font-weight: 800; display: flex; align-items: center; justify-content: center; pointer-events: auto;
+    background: rgba(40, 50, 110, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); touch-action: none; }
+  .btn.down { background: rgba(110, 130, 255, .75); }
+  #b-split { width: 104px; height: 104px; right: 0; bottom: 0; font-size: 17px; background: rgba(255, 70, 140, .55); }
+  #b-feed { width: 76px; height: 76px; right: 118px; bottom: 6px; font-size: 14px; }
+  #b-x2 { width: 58px; height: 58px; right: 20px; bottom: 118px; font-size: 16px; }
+  #b-x16 { width: 58px; height: 58px; right: 92px; bottom: 98px; font-size: 15px; }
+  #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(6, 8, 18, .55); z-index: 10; }
+  #menu.hidden, #pad.hidden { display: none; }
+  .card { background: #151a33; border: 1px solid #2e3770; border-radius: 20px; padding: 24px 22px; width: min(320px, 86vw);
+    text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  .logo { font-size: 54px; font-weight: 900; letter-spacing: -.02em; margin: 0 0 4px;
+    background: linear-gradient(90deg, #ff4f9a, #ffd84d, #4dd8ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  #stats { min-height: 20px; color: #aab; font-size: 14px; margin-bottom: 12px; }
+  input { width: 100%; box-sizing: border-box; font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 1px solid #3a4590;
+    background: #0d1124; color: #fff; outline: none; text-align: center; -webkit-user-select: text; user-select: text; }
+  #play { margin-top: 12px; width: 100%; font-size: 20px; font-weight: 800; padding: 13px; border: 0; border-radius: 12px;
+    background: linear-gradient(90deg, #ff4f9a, #ff8a4d); color: #fff; }
+  .hint { margin-top: 12px; font-size: 12px; color: #7780a8; line-height: 1.5; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud-mass"></div>
+<div id="lb"><h3>TOPP 10</h3><ol id="lb-list"></ol></div>
+<div id="pad" class="hidden">
+  <div class="btn" id="b-x16">16×</div>
+  <div class="btn" id="b-x2">2×</div>
+  <div class="btn" id="b-feed">MATE</div>
+  <div class="btn" id="b-split">SPLITT</div>
+</div>
+<div id="menu">
+  <div class="card">
+    <div class="logo">Blobb</div>
+    <div id="stats"></div>
+    <input id="nick" maxlength="15" placeholder="Kallenavn" autocomplete="off" autocorrect="off" spellcheck="false">
+    <button id="play">Spill</button>
+    <div class="hint">Mobil: dra hvor som helst for å styre.<br>PC: mus · Space splitt · W mate · D 2× · Q 16×</div>
+  </div>
+</div>
+
+<script id="engine">
+/* Blobb-motor: ren simulering uten DOM. Verdier fra MultiOgar-Edited. */
+(function (root) {
+  'use strict';
+  const CFG = Object.freeze({
+    TICK_MS: 40, MAP: 9000,
+    FOOD_COUNT: 2200, FOOD_R: 10, FOOD_SPAWN_PER_TICK: 20,
+    VIRUS_COUNT: 30, VIRUS_MAX_COUNT: 100, VIRUS_R: 100, VIRUS_MAX_R: 141.421356237, VIRUS_V: 780,
+    POP_MAX_R: 60, BOT_COUNT: 28,
+    START_R: 31.6227766017, MIN_R: 31.6227766017, MAX_R: 1500, MAX_CELLS: 16,
+    SPLIT_MIN_R: 59.16079783, EJECT_MIN_R: 59.16079783,
+    SPEED_BASE: 2.2, SPEED_EXP: -0.45,
+    SPLIT_V: 780, SPLIT_EXP: 0.0122, BOOST_DIV: 9,
+    NO_COLLIDE_AGE: 13, MERGE_BASE_S: 30, MERGE_R_FACTOR: 0.2,
+    EAT_RATIO: 1.15, EAT_DIV: 3,
+    EJECT_R: 36.06, EJECT_LOSS: 42.43, EJECT_V: 780, EJECT_SPREAD: 0.3, EJECT_COOLDOWN: 3,
+    DECAY_RATE: 0.002, DECAY_EVERY: 25, BOT_RESPAWN_TICKS: 75
+  });
+  const T = Object.freeze({ PLAYER: 0, FOOD: 1, VIRUS: 2, EJECT: 3 });
+  const BOT_NAMES = ['Gelé', 'Boble', 'Klumpen', 'Mjau', 'Tåke', 'Pixel', 'Sopp', 'Kanel', 'Nordlys', 'Fjord',
+    'Troll', 'Bølle', 'Snøball', 'Lakris', 'Muffin', 'Plomme', 'Komet', 'Rakett', 'Vaffel', 'Brunost',
+    'Taco', 'Ninja', 'Robot', 'Zebra', 'Orkan', 'Polar', 'Kaktus', 'Tuba', 'Smultring', 'Gnist'];
+  const FOOD_COLORS = ['#ff5c8a', '#ffb84d', '#ffe44d', '#7dff6b', '#4dffd2', '#4db8ff', '#8a6bff', '#e86bff'];
+  const massOf = r => r * r / 100;
+
+  function createWorld(opts) {
+    const o = opts || {};
+    const rng = o.rng || Math.random;
+    const cfg = Object.assign({}, CFG, o.cfg || {});
+    const S = cfg.MAP;
+    const GS = 250, GN = Math.ceil(S / GS);
+    const grid = Array.from({ length: GN * GN }, () => []);
+    let nextId = 1;
+    const w = {
+      cfg, T, tick: 0, players: [], cells: [], food: [], viruses: [], ejected: [],
+      leaderboard: [], onDeath: null, rng
+    };
+
+    const age = c => w.tick - c.born;
+    const rand = (a, b) => a + rng() * (b - a);
+    const hsl = () => `hsl(${Math.floor(rng() * 360)},${Math.floor(rand(70, 90))}%,${Math.floor(rand(55, 62))}%)`;
+
+    function makeNode(type, x, y, r) {
+      return { id: nextId++, type, x, y, r, px: x, py: y, pr: r, color: '#fff', colorIdx: 0, owner: null,
+        born: w.tick, boost: 0, bdx: 0, bdy: 0, removed: false, canRemerge: false };
+    }
+    function setBoost(n, dist, angle) { n.boost = dist; n.bdx = Math.cos(angle); n.bdy = Math.sin(angle); }
+
+    function addCell(p, x, y, r) {
+      const c = makeNode(T.PLAYER, x, y, r);
+      c.owner = p; c.color = p.color;
+      p.cells.push(c); w.cells.push(c);
+      return c;
+    }
+    function removeNode(n) {
+      n.removed = true;
+      if (n.type === T.PLAYER) {
+        const i = n.owner.cells.indexOf(n);
+        if (i >= 0) n.owner.cells.splice(i, 1);
+      }
+    }
+
+    // ---------- grid ----------
+    function gridBuild() {
+      for (let i = 0; i < grid.length; i++) grid[i].length = 0;
+      const put = n => {
+        if (n.removed) return;
+        const gx = Math.min(GN - 1, Math.max(0, Math.floor(n.x / GS)));
+        const gy = Math.min(GN - 1, Math.max(0, Math.floor(n.y / GS)));
+        grid[gy * GN + gx].push(n);
+      };
+      w.food.forEach(put); w.cells.forEach(put); w.viruses.forEach(put); w.ejected.forEach(put);
+    }
+    function query(x, y, R, fn) {
+      const x0 = Math.max(0, Math.floor((x - R) / GS)), x1 = Math.min(GN - 1, Math.floor((x + R) / GS));
+      const y0 = Math.max(0, Math.floor((y - R) / GS)), y1 = Math.min(GN - 1, Math.floor((y + R) / GS));
+      for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) {
+        const b = grid[gy * GN + gx];
+        for (let i = 0; i < b.length; i++) fn(b[i]);
+      }
+    }
+
+    // ---------- mechanics ----------
+    function checkBorder(n) {
+      const r = n.r / 2;
+      if (n.x < r || n.x > S - r) { n.bdx = -n.bdx; n.x = Math.min(Math.max(n.x, r), S - r); }
+      if (n.y < r || n.y > S - r) { n.bdy = -n.bdy; n.y = Math.min(Math.max(n.y, r), S - r); }
+    }
+    function boostNode(n) {
+      if (n.boost > 0) {
+        const s = n.boost / cfg.BOOST_DIV;
+        n.boost -= s;
+        n.x += n.bdx * s; n.y += n.bdy * s;
+        if (n.boost < 0.01) n.boost = 0;
+      }
+      checkBorder(n);
+    }
+    function speedOf(r) { return cfg.SPEED_BASE * Math.pow(r, cfg.SPEED_EXP) * 40; }
+    function movePlayer(c, p) {
+      const dx = p.tx - c.x, dy = p.ty - c.y, d = Math.hypot(dx, dy);
+      const s = Math.min(d, speedOf(c.r) * p.speedMul);
+      if (d > 0 && s > 0) { c.x += dx / d * s; c.y += dy / d * s; }
+      const base = Math.max(cfg.MERGE_BASE_S, c.r * cfg.MERGE_R_FACTOR) * 25;
+      c.canRemerge = age(c) >= base;
+    }
+    function splitPlayerCell(p, parent, angle, mass) {
+      const size = Math.sqrt(mass * 100);
+      const size1 = Math.sqrt(parent.r * parent.r - size * size);
+      if (!size1 || size1 < cfg.MIN_R) return null;
+      parent.r = size1;
+      const nc = addCell(p, parent.x, parent.y, size);
+      setBoost(nc, cfg.SPLIT_V * Math.pow(size, cfg.SPLIT_EXP), angle);
+      return nc;
+    }
+    function splitCells(p) {
+      const list = p.cells.slice();
+      for (const c of list) {
+        let dx = p.tx - c.x, dy = p.ty - c.y;
+        if (dx * dx + dy * dy < 1) { dx = 1; dy = 0; }
+        if (c.r < cfg.SPLIT_MIN_R) continue;
+        if (p.cells.length >= cfg.MAX_CELLS) continue;
+        splitPlayerCell(p, c, Math.atan2(dy, dx), massOf(c.r) * 0.5);
+      }
+    }
+    function ejectMass(p) {
+      if (p.lastEject !== null && w.tick - p.lastEject < cfg.EJECT_COOLDOWN) return;
+      p.lastEject = w.tick;
+      for (const c of p.cells.slice()) {
+        if (c.r < cfg.EJECT_MIN_R) continue;
+        const ns = c.r * c.r - cfg.EJECT_LOSS * cfg.EJECT_LOSS;
+        if (ns < cfg.MIN_R * cfg.MIN_R) continue;
+        c.r = Math.sqrt(ns);
+        let dx = p.tx - c.x, dy = p.ty - c.y;
+        const sq = Math.hypot(dx, dy);
+        dx = sq > 1 ? dx / sq : 1; dy = sq > 1 ? dy / sq : 0;
+        const e = makeNode(T.EJECT, c.x + dx * c.r, c.y + dy * c.r, cfg.EJECT_R);
+        e.color = c.color;
+        setBoost(e, cfg.EJECT_V, Math.atan2(dy, dx) + rng() * 2 * cfg.EJECT_SPREAD - cfg.EJECT_SPREAD);
+        w.ejected.push(e);
+      }
+    }
+    function autoSplit(c, p) {
+      if (c.removed || c.r < cfg.MAX_R) return;
+      if (p.cells.length >= cfg.MAX_CELLS) c.r = cfg.MAX_R;
+      else splitPlayerCell(p, c, rng() * 2 * Math.PI, massOf(c.r) * 0.5);
+    }
+    function decay(c) {
+      if (c.r <= cfg.MIN_R) return;
+      c.r = Math.max(cfg.MIN_R, Math.sqrt(c.r * c.r * (1 - cfg.DECAY_RATE)));
+    }
+    function shootVirus(parent, angle) {
+      const v = makeNode(T.VIRUS, parent.x, parent.y, cfg.VIRUS_R);
+      setBoost(v, cfg.VIRUS_V, angle);
+      w.viruses.push(v);
+    }
+    // Virus pop: direkte port av Virus.onEaten i MultiOgar-Edited
+    function popPlayer(cell) {
+      const p = cell.owner;
+      let cellsLeft = cfg.MAX_CELLS - p.cells.length;
+      if (cellsLeft <= 0) return;
+      const splitMin = cfg.POP_MAX_R * cfg.POP_MAX_R / 100;
+      const cellMass = massOf(cell.r), splits = [];
+      let splitCount, splitMass;
+      if (cellMass / cellsLeft < splitMin) {
+        splitCount = 2; splitMass = cellMass / splitCount;
+        while (splitMass > splitMin && splitCount * 2 < cellsLeft) splitMass = cellMass / (splitCount *= 2);
+        splitMass = cellMass / (splitCount + 1);
+        while (splitCount-- > 0) splits.push(splitMass);
+      } else {
+        splitMass = cellMass / 2;
+        let massLeft = cellMass / 2;
+        while (cellsLeft-- > 0) {
+          if (massLeft / cellsLeft < splitMin) {
+            splitMass = massLeft / cellsLeft;
+            while (cellsLeft-- > 0) splits.push(splitMass);
+          }
+          while (splitMass >= massLeft && cellsLeft > 0) splitMass /= 2;
+          splits.push(splitMass);
+          massLeft -= splitMass;
+        }
+      }
+      for (const m of splits) splitPlayerCell(p, cell, 2 * Math.PI * rng(), m);
+    }
+    function canEat(big, small) {
+      if (big.type === T.PLAYER) return true;
+      if (big.type === T.VIRUS) return small.type === T.EJECT && w.viruses.length < cfg.VIRUS_MAX_COUNT;
+      return false;
+    }
+    function tryEat(a, b) {
+      if (a.removed || b.removed || a === b) return;
+      let small = a, big = b;
+      if (a.r > b.r) { small = b; big = a; }
+      const d = Math.hypot(small.x - big.x, small.y - big.y);
+      if (d >= big.r - small.r / cfg.EAT_DIV) return;
+      if (small.owner && small.owner === big.owner) {
+        if (age(small) < cfg.NO_COLLIDE_AGE || age(big) < cfg.NO_COLLIDE_AGE) return;
+        if (!small.canRemerge || !big.canRemerge) return;
+      } else if (big.r < small.r * cfg.EAT_RATIO || !canEat(big, small)) return;
+      big.r = Math.sqrt(big.r * big.r + small.r * small.r);
+      removeNode(small);
+      if (big.type === T.VIRUS && big.r >= cfg.VIRUS_MAX_R) {
+        big.r = cfg.VIRUS_R;
+        shootVirus(big, Math.atan2(small.bdy, small.bdx));
+      }
+      if (small.type === T.VIRUS && big.type === T.PLAYER) popPlayer(big);
+    }
+    function resolveRigid(a, b) {
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+      if (d === 0) return;
+      const push = (a.r + b.r - d) / d;
+      if (push <= 0) return;
+      const sum = a.r * a.r + b.r * b.r;
+      const r1 = push * a.r * a.r / sum, r2 = push * b.r * b.r / sum;
+      a.x -= dx * r2; a.y -= dy * r2;
+      b.x += dx * r1; b.y += dy * r1;
+    }
+    function rigidOwn(a, b) {
+      if (age(a) < cfg.NO_COLLIDE_AGE || age(b) < cfg.NO_COLLIDE_AGE) return;
+      if (a.canRemerge && b.canRemerge) return;
+      resolveRigid(a, b);
+    }
+
+    // ---------- spawning ----------
+    function spawnFood() {
+      const f = makeNode(T.FOOD, rand(20, S - 20), rand(20, S - 20), cfg.FOOD_R);
+      f.colorIdx = Math.floor(rng() * FOOD_COLORS.length);
+      w.food.push(f);
+    }
+    function safePos(r) {
+      let best = null;
+      for (let i = 0; i < 25; i++) {
+        const x = rand(r + 200, S - r - 200), y = rand(r + 200, S - r - 200);
+        let ok = true;
+        for (const c of w.cells) if (!c.removed && Math.hypot(c.x - x, c.y - y) < c.r + r + 150) { ok = false; break; }
+        if (ok) return { x, y };
+        best = { x, y };
+      }
+      return best;
+    }
+    function spawnVirus() {
+      const pos = safePos(cfg.VIRUS_R);
+      w.viruses.push(makeNode(T.VIRUS, pos.x, pos.y, cfg.VIRUS_R));
+    }
+    function addPlayer(name, isBot) {
+      const p = { id: nextId++, name: String(name || '').slice(0, 15), isBot: !!isBot, color: hsl(), cells: [],
+        tx: S / 2, ty: S / 2, speedMul: 1, splitQueue: 0, ejectHeld: false, ejectOnce: false, lastEject: null,
+        alive: false, deathTick: 0, maxMass: 0, nextSplit: 0, wander: null };
+      w.players.push(p);
+      return p;
+    }
+    function spawnPlayer(p, x, y, r) {
+      const rr = r || cfg.START_R;
+      const pos = x === undefined ? safePos(rr) : { x, y };
+      p.cells.length = 0;
+      p.color = hsl();
+      addCell(p, pos.x, pos.y, rr);
+      p.tx = pos.x; p.ty = pos.y; p.alive = true; p.maxMass = massOf(rr);
+      p.splitQueue = 0; p.lastEject = null;
+      return p;
+    }
+    function populate() {
+      while (w.food.length < cfg.FOOD_COUNT) spawnFood();
+      while (w.viruses.length < cfg.VIRUS_COUNT) spawnVirus();
+      for (let i = 0; i < cfg.BOT_COUNT; i++) spawnPlayer(addPlayer(BOT_NAMES[i % BOT_NAMES.length], true));
+    }
+
+    // ---------- bot AI ----------
+    function botThink(p) {
+      const cs = p.cells;
+      let big = cs[0], cx = 0, cy = 0, tm = 0;
+      for (const c of cs) { if (c.r > big.r) big = c; const m = c.r * c.r; cx += c.x * m; cy += c.y * m; tm += m; }
+      cx /= tm; cy /= tm;
+      let fx = 0, fy = 0, danger = 0, prey = null, preyScore = 0, food = null, foodScore = 0;
+      query(cx, cy, 700 + big.r * 3, n => {
+        if (n.removed) return;
+        const dx = n.x - cx, dy = n.y - cy, d = Math.hypot(dx, dy) || 1;
+        if (n.type === T.PLAYER) {
+          if (n.owner === p) return;
+          if (n.r * 0.95 >= big.r * cfg.EAT_RATIO || n.r >= big.r * cfg.EAT_RATIO) {
+            const canSplitKill = n.r / Math.SQRT2 >= big.r * cfg.EAT_RATIO && n.owner.cells.length < cfg.MAX_CELLS;
+            const reach = n.r + big.r + (canSplitKill ? 650 : 200);
+            if (d < reach) { const wgt = 2 * (reach - d) / reach; fx -= dx / d * wgt; fy -= dy / d * wgt; danger = Math.max(danger, wgt); }
+          } else if (big.r >= n.r * cfg.EAT_RATIO) {
+            const sc = n.r * n.r / (d + 50) * 3;
+            if (sc > preyScore) { preyScore = sc; prey = n; }
+          }
+        } else if (n.type === T.VIRUS) {
+          if (big.r >= n.r * cfg.EAT_RATIO && cs.length < cfg.MAX_CELLS && d - big.r - n.r < 60) {
+            fx -= dx / d * 0.8; fy -= dy / d * 0.8; danger = Math.max(danger, 0.3);
+          }
+        } else if (big.r >= n.r * cfg.EAT_RATIO) {
+          const sc = n.r * n.r / (d + 30);
+          if (sc > foodScore) { foodScore = sc; food = n; }
+        }
+      });
+      if (danger > 0.15) {
+        const l = Math.hypot(fx, fy) || 1;
+        p.tx = cx + fx / l * 900; p.ty = cy + fy / l * 900;
+      } else if (prey && preyScore > foodScore * 0.5) {
+        p.tx = prey.x; p.ty = prey.y;
+        const d = Math.hypot(prey.x - big.x, prey.y - big.y);
+        if (cs.length <= 2 && big.r >= cfg.SPLIT_MIN_R && big.r / Math.SQRT2 >= prey.r * cfg.EAT_RATIO &&
+            d - big.r < 420 && w.tick >= p.nextSplit && rng() < 0.6) {
+          p.splitQueue++; p.nextSplit = w.tick + 60;
+        }
+      } else if (food) {
+        p.tx = food.x; p.ty = food.y;
+      } else {
+        if (!p.wander || Math.hypot(p.wander.x - cx, p.wander.y - cy) < 100) p.wander = { x: rand(300, S - 300), y: rand(300, S - 300) };
+        p.tx = p.wander.x; p.ty = p.wander.y;
+      }
+      p.tx = Math.min(Math.max(p.tx, 50), S - 50); p.ty = Math.min(Math.max(p.ty, 50), S - 50);
+    }
+
+    // ---------- tick ----------
+    function step() {
+      const all = [w.cells, w.food, w.viruses, w.ejected];
+      for (const list of all) for (const n of list) { n.px = n.x; n.py = n.y; n.pr = n.r; }
+      if (w.cells.length) gridBuild();
+      for (const p of w.players) if (p.isBot && p.alive && p.cells.length && (w.tick + p.id) % 4 === 0) botThink(p);
+      // input (split-kø prosesseres etter hverandre i samme tick)
+      for (const p of w.players) {
+        if (!p.alive) continue;
+        while (p.splitQueue > 0) { p.splitQueue--; splitCells(p); }
+        if (p.ejectHeld || p.ejectOnce) { ejectMass(p); p.ejectOnce = false; }
+      }
+      for (const n of w.ejected) if (n.boost > 0) boostNode(n);
+      for (const n of w.viruses) if (n.boost > 0) boostNode(n);
+      for (const p of w.players) {
+        for (const c of p.cells.slice()) { movePlayer(c, p); boostNode(c); autoSplit(c, p); }
+      }
+      if ((w.tick + 3) % cfg.DECAY_EVERY === 0) for (const c of w.cells) if (!c.removed) decay(c);
+      // rigid
+      for (const p of w.players) {
+        const cs = p.cells;
+        for (let i = 0; i < cs.length; i++) for (let j = 0; j < cs.length; j++) if (i !== j) rigidOwn(cs[i], cs[j]);
+      }
+      gridBuild();
+      const twoE = cfg.EJECT_R * 2;
+      for (const e of w.ejected) {
+        if (e.boost <= 0) continue;
+        query(e.x, e.y, twoE, n => { if (n !== e && n.type === T.EJECT && !n.removed) resolveRigid(e, n); });
+      }
+      // spising
+      for (const c of w.cells.slice()) {
+        if (c.removed) continue;
+        query(c.x, c.y, c.r, n => { if (!c.removed && n !== c) tryEat(c, n); });
+      }
+      for (const v of w.viruses.slice()) {
+        if (v.removed) continue;
+        query(v.x, v.y, v.r, n => { if (n.type === T.EJECT) tryEat(v, n); });
+      }
+      w.cells = w.cells.filter(n => !n.removed);
+      w.food = w.food.filter(n => !n.removed);
+      w.viruses = w.viruses.filter(n => !n.removed);
+      w.ejected = w.ejected.filter(n => !n.removed);
+      for (const p of w.players) {
+        if (p.alive && p.cells.length === 0) {
+          p.alive = false; p.deathTick = w.tick;
+          if (w.onDeath) w.onDeath(p);
+        } else if (p.alive) {
+          p.maxMass = Math.max(p.maxMass, totalMass(p));
+        } else if (p.isBot && w.tick - p.deathTick > cfg.BOT_RESPAWN_TICKS) {
+          spawnPlayer(p);
+        }
+      }
+      for (let i = 0; i < cfg.FOOD_SPAWN_PER_TICK && w.food.length < cfg.FOOD_COUNT; i++) spawnFood();
+      if (w.viruses.length < cfg.VIRUS_COUNT) spawnVirus();
+      if (w.tick % 25 === 0) updateLeaderboard();
+      w.tick++;
+    }
+    function totalMass(p) { let m = 0; for (const c of p.cells) m += massOf(c.r); return m; }
+    function updateLeaderboard() {
+      w.leaderboard = w.players.filter(p => p.alive)
+        .map(p => ({ p, mass: totalMass(p) })).sort((a, b) => b.mass - a.mass).slice(0, 10);
+    }
+
+    return Object.assign(w, {
+      step, populate, addPlayer, spawnPlayer, addCell, totalMass, updateLeaderboard, speedOf, query,
+      splitCells, ejectMass, setBoost, makeNode, FOOD_COLORS
+    });
+  }
+
+  root.BlobbEngine = { createWorld, CFG, T, massOf };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+
+<script>
+(function () {
+  'use strict';
+  const { createWorld, CFG, T, massOf } = window.BlobbEngine;
+  const world = createWorld();
+  world.populate();
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const menu = $('menu'), pad = $('pad'), nick = $('nick'), statsEl = $('stats');
+  const JOY_R = 70, DEAD = 0.08;
+  let W = 0, H = 0, dpr = 1;
+  let me = null;
+  const cam = { x: CFG.MAP / 2, y: CFG.MAP / 2, zoom: 0.4 };
+  const input = { mode: 'touch', mx: 0, my: 0, joy: null, lastDx: 1, lastDy: 0 };
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  }
+  window.addEventListener('resize', resize); resize();
+
+  // dot-mønster for bakgrunn
+  const dotTile = document.createElement('canvas');
+  dotTile.width = dotTile.height = 64;
+  (function () {
+    const g = dotTile.getContext('2d');
+    g.fillStyle = 'rgba(130,150,255,0.22)';
+    g.beginPath(); g.arc(32, 32, 3, 0, Math.PI * 2); g.fill();
+  })();
+  const dotPattern = ctx.createPattern(dotTile, 'repeat');
+
+  // ---------- kamera / input ----------
+  function followed() {
+    if (me && me.alive && me.cells.length) return me;
+    const top = world.leaderboard[0];
+    return top && top.p.alive ? top.p : null;
+  }
+  function centerOf(p, alpha) {
+    let x = 0, y = 0, sr = 0;
+    for (const c of p.cells) {
+      x += c.px + (c.x - c.px) * alpha; y += c.py + (c.y - c.py) * alpha; sr += c.r;
+    }
+    const n = p.cells.length;
+    return { x: x / n, y: y / n, sumR: sr };
+  }
+  function targetZoom(sumR) {
+    const scale = Math.max(Math.pow(Math.min(64 / sumR, 1), 0.4), 0.15);
+    return Math.max(W / 1920, H / 1080) * scale;
+  }
+  function applyInput() {
+    if (!me || !me.alive || !me.cells.length) return;
+    const c = centerOf(me, 1);
+    if (input.mode === 'mouse') {
+      me.tx = cam.x + (input.mx - W / 2) / cam.zoom;
+      me.ty = cam.y + (input.my - H / 2) / cam.zoom;
+      me.speedMul = 1;
+      return;
+    }
+    const reach = (W / 2) / cam.zoom;
+    const j = input.joy;
+    let mag = 0;
+    if (j) {
+      const dx = j.x - j.ox, dy = j.y - j.oy, len = Math.hypot(dx, dy);
+      mag = Math.min(1, len / JOY_R);
+      if (mag > DEAD) { input.lastDx = dx / len; input.lastDy = dy / len; }
+    }
+    me.speedMul = mag > DEAD ? mag : 0;
+    const k = me.speedMul ? mag : 1;
+    me.tx = c.x + input.lastDx * reach * k;
+    me.ty = c.y + input.lastDy * reach * k;
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse') { input.mode = 'mouse'; input.mx = e.clientX; input.my = e.clientY; return; }
+    e.preventDefault();
+    input.mode = 'touch';
+    if (!input.joy) input.joy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
+  });
+  window.addEventListener('pointermove', e => {
+    if (e.pointerType === 'mouse') { input.mode = 'mouse'; input.mx = e.clientX; input.my = e.clientY; return; }
+    const j = input.joy;
+    if (j && j.id === e.pointerId) { j.x = e.clientX; j.y = e.clientY; }
+  });
+  const endJoy = e => { if (input.joy && input.joy.id === e.pointerId) input.joy = null; };
+  window.addEventListener('pointerup', endJoy);
+  window.addEventListener('pointercancel', endJoy);
+  document.addEventListener('gesturestart', e => e.preventDefault());
+
+  function bindBtn(id, onDown, onUp) {
+    const b = $(id);
+    b.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      b.classList.add('down');
+      try { b.setPointerCapture(e.pointerId); } catch (_) { /* ikke støttet */ }
+      if (me && me.alive) onDown();
+    });
+    const up = () => { b.classList.remove('down'); if (onUp && me) onUp(); };
+    b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+  }
+  bindBtn('b-split', () => { me.splitQueue += 1; });
+  bindBtn('b-x2', () => { me.splitQueue += 2; });
+  bindBtn('b-x16', () => { me.splitQueue += 4; });
+  bindBtn('b-feed', () => { me.ejectHeld = true; }, () => { me.ejectHeld = false; });
+
+  window.addEventListener('keydown', e => {
+    if (document.activeElement === nick) { if (e.key === 'Enter') play(); return; }
+    if (!me || !me.alive) return;
+    const k = e.key.toLowerCase();
+    if (k === 'w') { me.ejectHeld = true; return; }
+    if (e.repeat) return;
+    if (e.code === 'Space') { me.splitQueue += 1; e.preventDefault(); }
+    else if (k === 'd') me.splitQueue += 2;
+    else if (k === 'q') me.splitQueue += 4;
+  });
+  window.addEventListener('keyup', e => { if (me && e.key.toLowerCase() === 'w') me.ejectHeld = false; });
+
+  // ---------- meny ----------
+  nick.value = localStorage.getItem('blobb-nick') || '';
+  function play() {
+    const name = nick.value.trim().slice(0, 15);
+    localStorage.setItem('blobb-nick', name);
+    if (!me) me = world.addPlayer(name || 'Blobb', false);
+    me.name = name || 'Blobb';
+    world.spawnPlayer(me);
+    me.ejectHeld = false;
+    nick.blur();
+    menu.classList.add('hidden');
+    if (input.mode === 'touch' || 'ontouchstart' in window) pad.classList.remove('hidden');
+  }
+  $('play').addEventListener('click', play);
+  world.onDeath = p => {
+    if (p !== me) return;
+    setTimeout(() => {
+      statsEl.textContent = `Du ble spist! Største masse: ${Math.floor(me.maxMass)}`;
+      $('play').textContent = 'Spill igjen';
+      menu.classList.remove('hidden'); pad.classList.add('hidden');
+    }, 700);
+  };
+
+  // ---------- HUD ----------
+  const lbList = $('lb-list'), massEl = $('hud-mass');
+  let hudTimer = 0;
+  function updateHud() {
+    massEl.textContent = me && me.alive ? `Masse ${Math.floor(world.totalMass(me))}` : '';
+    lbList.replaceChildren(...world.leaderboard.map(({ p }) => {
+      const li = document.createElement('li');
+      li.textContent = p.name || 'Uten navn';
+      if (p === me) li.className = 'me';
+      return li;
+    }));
+  }
+
+  // ---------- render ----------
+  const darker = new Map();
+  function strokeOf(color) {
+    if (!darker.has(color)) darker.set(color, color.replace(/(\d+)%\)$/, (_, l) => `${Math.max(0, l - 18)}%)`));
+    return darker.get(color);
+  }
+  function drawVirus(x, y, r) {
+    const spikes = 26;
+    ctx.beginPath();
+    for (let i = 0; i <= spikes * 2; i++) {
+      const a = (i / (spikes * 2)) * Math.PI * 2;
+      const rr = i % 2 ? r * 1.07 : r * 0.95;
+      ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 61, 139, 0.55)'; ctx.fill();
+    ctx.lineWidth = 6; ctx.strokeStyle = '#ff9cc4'; ctx.stroke();
+  }
+  function drawCell(n, x, y, r, z) {
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = n.color; ctx.fill();
+    ctx.lineWidth = Math.max(r * 0.07, 2 / z); ctx.strokeStyle = strokeOf(n.color); ctx.stroke();
+    // glans
+    ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.38, r * 0.18, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fill();
+    if (n.type !== T.PLAYER || r * z < 14) return;
+    const fs = Math.max(r * 0.36, 10 / z);
+    ctx.font = `800 ${fs}px -apple-system, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = fs * 0.14; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.fillStyle = '#fff';
+    const name = n.owner.name;
+    if (name) { ctx.strokeText(name, x, y); ctx.fillText(name, x, y); }
+    if (r * z > 26) {
+      const ms = fs * 0.55; ctx.font = `700 ${ms}px -apple-system, sans-serif`;
+      const t = String(Math.floor(massOf(n.r)));
+      const yy = y + fs * 0.75;
+      ctx.lineWidth = ms * 0.14; ctx.strokeText(t, x, yy); ctx.fillText(t, x, yy);
+    }
+  }
+  function render(alpha, dt) {
+    const f = followed();
+    if (f) {
+      const c = centerOf(f, alpha);
+      const k = 1 - Math.exp(-dt / 50);
+      cam.x += (c.x - cam.x) * k; cam.y += (c.y - cam.y) * k;
+      cam.zoom += (targetZoom(c.sumR) - cam.zoom) * (1 - Math.exp(-dt / 220));
+    }
+    const z = cam.zoom;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0b0e1a'; ctx.fillRect(0, 0, W, H);
+    ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * (W / 2 - cam.x * z), dpr * (H / 2 - cam.y * z));
+    const vx0 = cam.x - W / 2 / z, vx1 = cam.x + W / 2 / z, vy0 = cam.y - H / 2 / z, vy1 = cam.y + H / 2 / z;
+    const S = CFG.MAP;
+    ctx.fillStyle = '#10142a'; ctx.fillRect(0, 0, S, S);
+    if (z > 0.12) {
+      ctx.fillStyle = dotPattern;
+      ctx.fillRect(Math.max(0, vx0), Math.max(0, vy0), Math.min(S, vx1) - Math.max(0, vx0), Math.min(S, vy1) - Math.max(0, vy0));
+    }
+    ctx.lineWidth = 12; ctx.strokeStyle = '#ff4f9a'; ctx.strokeRect(0, 0, S, S);
+    // mat, batchet per farge
+    const FC = world.FOOD_COLORS;
+    for (let ci = 0; ci < FC.length; ci++) {
+      ctx.beginPath();
+      for (const n of world.food) {
+        if (n.colorIdx !== ci || n.x < vx0 - 20 || n.x > vx1 + 20 || n.y < vy0 - 20 || n.y > vy1 + 20) continue;
+        ctx.moveTo(n.x + n.r, n.y); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+      }
+      ctx.fillStyle = FC[ci]; ctx.fill();
+    }
+    const vis = [];
+    const collect = list => {
+      for (const n of list) {
+        const x = n.px + (n.x - n.px) * alpha, y = n.py + (n.y - n.py) * alpha, r = n.pr + (n.r - n.pr) * alpha;
+        if (x + r < vx0 || x - r > vx1 || y + r < vy0 || y - r > vy1) continue;
+        vis.push({ n, x, y, r });
+      }
+    };
+    collect(world.ejected); collect(world.viruses); collect(world.cells);
+    vis.sort((a, b) => a.r - b.r);
+    for (const v of vis) {
+      if (v.n.type === T.VIRUS) drawVirus(v.x, v.y, v.r);
+      else drawCell(v.n, v.x, v.y, v.r, z);
+    }
+    // joystick (skjermkoordinater)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const j = input.joy;
+    if (j && me && me.alive) {
+      const dx = j.x - j.ox, dy = j.y - j.oy, len = Math.hypot(dx, dy), m = Math.min(len, JOY_R);
+      const kx = len ? j.ox + dx / len * m : j.ox, ky = len ? j.oy + dy / len * m : j.oy;
+      ctx.beginPath(); ctx.arc(j.ox, j.oy, JOY_R, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(kx, ky, 28, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fill();
+    }
+  }
+
+  // ---------- løkke: fast 40 ms simulering, interpolert render ----------
+  let last = performance.now(), acc = 0;
+  function frame(now) {
+    const dt = Math.min(now - last, 250);
+    last = now; acc += dt;
+    let steps = 0;
+    while (acc >= CFG.TICK_MS && steps < 5) { applyInput(); world.step(); acc -= CFG.TICK_MS; steps++; }
+    if (acc >= CFG.TICK_MS) acc = 0;
+    render(acc / CFG.TICK_MS, dt);
+    hudTimer += dt;
+    if (hudTimer > 250) { hudTimer = 0; updateHud(); }
+    requestAnimationFrame(frame);
+  }
+  document.addEventListener('visibilitychange', () => { last = performance.now(); acc = 0; });
+  requestAnimationFrame(frame);
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* offline-støtte valgfri */ });
+})();
+</script>
+</body>
+</html>
