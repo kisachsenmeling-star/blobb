@@ -215,3 +215,27 @@ test('måling: 16-split ved 400 masse -> én celle igjen', () => {
   const sec = (w.tick - start) * 0.04;
   console.log(`  16-split ved 400 masse -> én celle etter ${sec.toFixed(2)} s (${w.tick - start} tick), sluttmasse ${massOf(p.cells[0].r).toFixed(1)}`);
 });
+
+test('trygg spawn + menneskelige boter: passiv spiller på 32 masse overlever >= 30 s i snitt (20 runder)', () => {
+  const w = createWorld({ rng: seeded(99) });
+  w.populate();
+  const kinds = w.players.reduce((a, p) => (a[p.kind] = (a[p.kind] || 0) + 1, a), {});
+  for (let i = 0; i < 1500; i++) w.step(); // 60 s oppvarming så botene har vokst
+  const me = w.addPlayer('Passiv');
+  const CAP = 25 * 120, times = [];
+  let safe = 0;
+  for (let round = 0; round < 20; round++) {
+    w.spawnPlayer(me);
+    const nearest = Math.min(...w.cells.filter(c => c.owner !== me && c.r > me.cells[0].r)
+      .map(c => Math.hypot(c.x - me.cells[0].x, c.y - me.cells[0].y)));
+    if (nearest >= 1500) safe++;
+    const t0 = w.tick;
+    while (me.alive && w.tick - t0 < CAP) w.step();
+    times.push((w.tick - t0) * 0.04);
+  }
+  const avg = times.reduce((a, b) => a + b, 0) / times.length;
+  console.log(`  personligheter ${JSON.stringify(kinds)}; overlevelse snitt ${avg.toFixed(1)} s, min ${Math.min(...times).toFixed(1)} s, ` +
+    `${times.filter(t => t >= 120).length}/20 levde hele 120 s, ${safe}/20 spawns >= 1500 fra større celler`);
+  assert.ok(safe >= 18, `trygge spawns ${safe}`);
+  assert.ok(avg >= 30, `snitt ${avg}`);
+});

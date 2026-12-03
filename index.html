@@ -10,6 +10,14 @@ const MERGE_BASE_S = 12;         // merge-tid i sekunder: 12 s ...
 const MERGE_MASS_PCT = 0.01;     // ... + 1 % av cellens masse (i sekunder)
 const EJECT_LOSS_MASS = 16;      // masse cellen mister per eject
 const EJECT_PELLET_MASS = 14;    // masse i hver pellet
+const SAFE_SPAWN_DIST = 1500;    // spawn minst så langt fra celler større enn deg
+const SAFE_SPAWN_TRIES = 30;     // antall tilfeldige forsøk; ellers velges den tryggeste
+const BOT_VIEW = { W: 1920, H: 1080 };       // boten ser det en spiller ser på denne skjermen
+const BOT_MIN_PREY_RATIO = 0.10;             // jakter bare celler med >= 10 % av egen masse
+const BOT_REACTION = [6, 12];                // ny beslutning hvert 6.–12. tick (240–480 ms)
+const BOT_GIVE_UP = [100, 200];              // gir opp jakt etter 100–200 tick (4–8 s)
+const BOT_PERSONALITY = { farmer: 0.50, normal: 0.35, aggressive: 0.15 }; // andel per personlighet
+const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare mål under 40 % av egen masse
 /* ========================================================= */
 /* Blobb-motor: ren simulering uten DOM. Verdier fra MultiOgar-Edited. */
 (function (root) {
@@ -249,6 +257,17 @@ const EJECT_PELLET_MASS = 14;    // masse i hver pellet
       }
       return best;
     }
+    function safeSpawnPos(r) {
+      let best = null, bestScore = -1;
+      for (let i = 0; i < SAFE_SPAWN_TRIES; i++) {
+        const x = rand(r + 200, S - r - 200), y = rand(r + 200, S - r - 200);
+        let score = Infinity;
+        for (const c of w.cells) if (!c.removed && c.r > r) score = Math.min(score, Math.hypot(c.x - x, c.y - y));
+        if (score >= SAFE_SPAWN_DIST) return { x, y };
+        if (score > bestScore) { bestScore = score; best = { x, y }; }
+      }
+      return best;
+    }
     function spawnVirus() {
       const pos = safePos(cfg.VIRUS_R);
       w.viruses.push(makeNode(T.VIRUS, pos.x, pos.y, cfg.VIRUS_R));
@@ -256,13 +275,14 @@ const EJECT_PELLET_MASS = 14;    // masse i hver pellet
     function addPlayer(name, isBot) {
       const p = { id: nextId++, name: String(name || '').slice(0, 15), isBot: !!isBot, color: hsl(), cells: [],
         tx: S / 2, ty: S / 2, speedMul: 1, splitQueue: 0, ejectHeld: false, ejectOnce: false, lastEject: null,
-        alive: false, deathTick: 0, maxMass: 0, nextSplit: 0, wander: null };
+        alive: false, deathTick: 0, maxMass: 0, nextSplit: 0, wander: null,
+        kind: 'normal', nextThink: 0, prey: null, chaseUntil: 0, giveUpId: 0, giveUpUntil: 0 };
       w.players.push(p);
       return p;
     }
     function spawnPlayer(p, x, y, r) {
       const rr = r || cfg.START_R;
-      const pos = x === undefined ? safePos(rr) : { x, y };
+      const pos = x === undefined ? safeSpawnPos(rr) : { x, y };
       p.cells.length = 0;
       p.color = hsl();
       addCell(p, pos.x, pos.y, rr);
@@ -273,27 +293,56 @@ const EJECT_PELLET_MASS = 14;    // masse i hver pellet
     function populate() {
       while (w.food.length < cfg.FOOD_COUNT) spawnFood();
       while (w.viruses.length < cfg.VIRUS_COUNT) spawnVirus();
-      for (let i = 0; i < cfg.BOT_COUNT; i++) spawnPlayer(addPlayer(BOT_NAMES[i % BOT_NAMES.length], true));
+      const nFarm = Math.round(cfg.BOT_COUNT * BOT_PERSONALITY.farmer);
+      const nNorm = Math.round(cfg.BOT_COUNT * BOT_PERSONALITY.normal);
+      for (let i = 0; i < cfg.BOT_COUNT; i++) {
+        const b = addPlayer(BOT_NAMES[i % BOT_NAMES.length], true);
+        b.kind = i < nFarm ? 'farmer' : i < nFarm + nNorm ? 'normal' : 'aggressive';
+        spawnPlayer(b);
+      }
     }
 
     // ---------- bot AI ----------
+    function randInt(a, b) { return a + Math.floor(rng() * (b - a + 1)); }
+    // Synsfelt som kameraet til en spiller med samme celler på en 1920x1080-skjerm
+    function botView(p) {
+      let sumR = 0;
+      for (const c of p.cells) sumR += c.r;
+      const scale = Math.max(Math.pow(Math.min(64 / sumR, 1), 0.4), 0.15);
+      const zoom = Math.max(BOT_VIEW.W / 1920, BOT_VIEW.H / 1080) * scale;
+      return { hw: BOT_VIEW.W / 2 / zoom, hh: BOT_VIEW.H / 2 / zoom };
+    }
+    function botTrack(p) {
+      if (!p.prey) return;
+      if (p.prey.removed) { p.prey = null; return; }
+      p.tx = p.prey.x; p.ty = p.prey.y;
+    }
     function botThink(p) {
       const cs = p.cells;
       let big = cs[0], cx = 0, cy = 0, tm = 0;
-      for (const c of cs) { if (c.r > big.r) big = c; const m = c.r * c.r; cx += c.x * m; cy += c.y * m; tm += m; }
-      cx /= tm; cy /= tm;
+      for (const c of cs) { if (c.r > big.r) big = c; cx += c.x; cy += c.y; tm += massOf(c.r); }
+      cx /= cs.length; cy /= cs.length;
+      if (p.prey && w.tick > p.chaseUntil) { p.giveUpId = p.prey.id; p.giveUpUntil = w.tick + 125; p.prey = null; }
+      const { hw, hh } = botView(p);
+      const hunts = p.kind !== 'farmer';
       let fx = 0, fy = 0, danger = 0, prey = null, preyScore = 0, food = null, foodScore = 0;
-      query(cx, cy, 700 + big.r * 3, n => {
+      query(cx, cy, Math.max(hw, hh) + 300, n => {
         if (n.removed) return;
-        const dx = n.x - cx, dy = n.y - cy, d = Math.hypot(dx, dy) || 1;
+        const dx = n.x - cx, dy = n.y - cy;
+        if (Math.abs(dx) > hw + n.r || Math.abs(dy) > hh + n.r) return; // utenfor skjermen
+        const d = Math.hypot(dx, dy) || 1;
         if (n.type === T.PLAYER) {
           if (n.owner === p) return;
-          if (n.r * 0.95 >= big.r * cfg.EAT_RATIO || n.r >= big.r * cfg.EAT_RATIO) {
+          if (n.r >= big.r * cfg.EAT_RATIO) {
             const canSplitKill = n.r / Math.SQRT2 >= big.r * cfg.EAT_RATIO && n.owner.cells.length < cfg.MAX_CELLS;
             const reach = n.r + big.r + (canSplitKill ? 650 : 200);
             if (d < reach) { const wgt = 2 * (reach - d) / reach; fx -= dx / d * wgt; fy -= dy / d * wgt; danger = Math.max(danger, wgt); }
-          } else if (big.r >= n.r * cfg.EAT_RATIO) {
-            const sc = n.r * n.r / (d + 50) * 3;
+          } else if (hunts && big.r >= n.r * cfg.EAT_RATIO) {
+            if (n.id === p.giveUpId && w.tick < p.giveUpUntil) return;
+            const pm = massOf(n.r);
+            const onTop = Math.hypot(n.x - big.x, n.y - big.y) < big.r + n.r;
+            if (pm < tm * BOT_MIN_PREY_RATIO && !onTop) return;
+            const sc = pm / (d + 50) * 300;
             if (sc > preyScore) { preyScore = sc; prey = n; }
           }
         } else if (n.type === T.VIRUS) {
@@ -306,18 +355,22 @@ const EJECT_PELLET_MASS = 14;    // masse i hver pellet
         }
       });
       if (danger > 0.15) {
+        p.prey = null;
         const l = Math.hypot(fx, fy) || 1;
         p.tx = cx + fx / l * 900; p.ty = cy + fy / l * 900;
       } else if (prey && preyScore > foodScore * 0.5) {
-        p.tx = prey.x; p.ty = prey.y;
+        if (p.prey !== prey) { p.prey = prey; p.chaseUntil = w.tick + randInt(BOT_GIVE_UP[0], BOT_GIVE_UP[1]); }
+        botTrack(p);
         const d = Math.hypot(prey.x - big.x, prey.y - big.y);
-        if (cs.length <= 2 && big.r >= cfg.SPLIT_MIN_R && big.r / Math.SQRT2 >= prey.r * cfg.EAT_RATIO &&
-            d - big.r < 420 && w.tick >= p.nextSplit && rng() < 0.6) {
+        if (p.kind === 'aggressive' && cs.length <= 2 && big.r >= cfg.SPLIT_MIN_R &&
+            massOf(prey.r) < massOf(big.r) * BOT_SPLITKILL_MAX_RATIO && big.r / Math.SQRT2 >= prey.r * cfg.EAT_RATIO &&
+            d - big.r < 420 && w.tick >= p.nextSplit) {
           p.splitQueue++; p.nextSplit = w.tick + 60;
         }
       } else if (food) {
-        p.tx = food.x; p.ty = food.y;
+        p.prey = null; p.tx = food.x; p.ty = food.y;
       } else {
+        p.prey = null;
         if (!p.wander || Math.hypot(p.wander.x - cx, p.wander.y - cy) < 100) p.wander = { x: rand(300, S - 300), y: rand(300, S - 300) };
         p.tx = p.wander.x; p.ty = p.wander.y;
       }
@@ -329,7 +382,11 @@ const EJECT_PELLET_MASS = 14;    // masse i hver pellet
       const all = [w.cells, w.food, w.viruses, w.ejected];
       for (const list of all) for (const n of list) { n.px = n.x; n.py = n.y; n.pr = n.r; }
       if (w.cells.length) gridBuild();
-      for (const p of w.players) if (p.isBot && p.alive && p.cells.length && (w.tick + p.id) % 4 === 0) botThink(p);
+      for (const p of w.players) {
+        if (!p.isBot || !p.alive || !p.cells.length) continue;
+        if (w.tick >= p.nextThink) { botThink(p); p.nextThink = w.tick + randInt(BOT_REACTION[0], BOT_REACTION[1]); }
+        else botTrack(p);
+      }
       // input (split-kø prosesseres etter hverandre i samme tick)
       for (const p of w.players) {
         if (!p.alive) continue;
