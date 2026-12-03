@@ -10,8 +10,9 @@ const START_MASS = 32;           // startmasse (radius 56.57)
 const MIN_MASS = 10;             // minstemasse ved decay
 const MERGE_BASE_S = 12;         // merge-tid i sekunder: 12 s ...
 const MERGE_MASS_PCT = 0.01;     // ... + 1 % av cellens masse (i sekunder)
-const EJECT_LOSS_MASS = 16;      // masse cellen mister per eject
-const EJECT_PELLET_MASS = 14;    // masse i hver pellet
+const EJECT_MASS = 30;           // masse per eject: cellen mister nøyaktig dette, og pelleten er nøyaktig dette
+const EJECT_MIN_MASS = 40;       // minste cellemasse for å skyte ut (cellen går aldri under 10)
+const VIRUS_FEED_SHOTS = 7;      // antall pellets et virus må spise før det skyter et nytt virus
 const SAFE_SPAWN_DIST = 1500;    // spawn minst så langt fra celler større enn deg
 const SAFE_SPAWN_TRIES = 30;     // antall tilfeldige forsøk; ellers velges den tryggeste
 const BOT_VIEW = { W: 1920, H: 1080 };       // boten ser det en spiller ser på denne skjermen
@@ -30,12 +31,12 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
     VIRUS_COUNT: 30, VIRUS_MAX_COUNT: 100, VIRUS_R: 100, VIRUS_MAX_R: 141.421356237, VIRUS_V: 780,
     POP_MAX_R: 60, BOT_COUNT: 28,
     START_R: Math.sqrt(START_MASS * 100), MIN_R: Math.sqrt(MIN_MASS * 100), MAX_R: 1500, MAX_CELLS: 16,
-    SPLIT_MIN_R: 59.16079783, EJECT_MIN_R: 59.16079783,
+    SPLIT_MIN_R: 59.16079783, EJECT_MIN_R: Math.sqrt(EJECT_MIN_MASS * 100),
     SPEED_BASE: 2.2, SPEED_EXP: -0.45,
     SPLIT_V: 780, SPLIT_EXP: 0.0122, BOOST_DIV: 9,
     NO_COLLIDE_AGE: 13, MERGE_BASE_S, MERGE_MASS_PCT,
     EAT_RATIO: Math.sqrt(EAT_MASS_RATIO), EAT_DIV: EAT_DEPTH_DIV,
-    EJECT_R: Math.sqrt(EJECT_PELLET_MASS * 100), EJECT_LOSS: Math.sqrt(EJECT_LOSS_MASS * 100), EJECT_V: 780, EJECT_SPREAD: 0.3, EJECT_COOLDOWN: 3,
+    EJECT_R: Math.sqrt(EJECT_MASS * 100), EJECT_LOSS: Math.sqrt(EJECT_MASS * 100), EJECT_V: 780, EJECT_SPREAD: 0.3, EJECT_COOLDOWN: 3,
     DECAY_RATE: 0.002, DECAY_EVERY: 25, BOT_RESPAWN_TICKS: 75
   });
   const T = Object.freeze({ PLAYER: 0, FOOD: 1, VIRUS: 2, EJECT: 3 });
@@ -148,9 +149,9 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
       if (p.lastEject !== null && w.tick - p.lastEject < cfg.EJECT_COOLDOWN) return;
       p.lastEject = w.tick;
       for (const c of p.cells.slice()) {
-        if (c.r < cfg.EJECT_MIN_R) continue;
+        if (c.r * c.r < cfg.EJECT_MIN_R * cfg.EJECT_MIN_R - 1e-9) continue;
         const ns = c.r * c.r - cfg.EJECT_LOSS * cfg.EJECT_LOSS;
-        if (ns < cfg.MIN_R * cfg.MIN_R) continue;
+        if (ns < cfg.MIN_R * cfg.MIN_R - 1e-9) continue;
         c.r = Math.sqrt(ns);
         let dx = p.tx - c.x, dy = p.ty - c.y;
         const sq = Math.hypot(dx, dy);
@@ -203,6 +204,17 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
       }
       for (const m of splits) splitPlayerCell(p, cell, 2 * Math.PI * rng(), m);
     }
+    // Virus teller pellets (uavhengig av pellet-masse); radius vises voksende mot VIRUS_MAX_R
+    function feedVirus(v, pellet) {
+      v.feed = (v.feed || 0) + 1;
+      if (v.feed >= VIRUS_FEED_SHOTS) {
+        v.feed = 0; v.r = cfg.VIRUS_R;
+        shootVirus(v, Math.atan2(pellet.bdy, pellet.bdx));
+        return;
+      }
+      const r2 = cfg.VIRUS_R * cfg.VIRUS_R, m2 = cfg.VIRUS_MAX_R * cfg.VIRUS_MAX_R;
+      v.r = Math.sqrt(r2 + (m2 - r2) * v.feed / VIRUS_FEED_SHOTS);
+    }
     function canEat(big, small) {
       if (big.type === T.PLAYER) return true;
       if (big.type === T.VIRUS) return small.type === T.EJECT && w.viruses.length < cfg.VIRUS_MAX_COUNT;
@@ -218,12 +230,9 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
         if (age(small) < cfg.NO_COLLIDE_AGE || age(big) < cfg.NO_COLLIDE_AGE) return;
         if (!small.canRemerge || !big.canRemerge) return;
       } else if (big.r < small.r * cfg.EAT_RATIO || !canEat(big, small)) return;
-      big.r = Math.sqrt(big.r * big.r + small.r * small.r);
       removeNode(small);
-      if (big.type === T.VIRUS && big.r >= cfg.VIRUS_MAX_R) {
-        big.r = cfg.VIRUS_R;
-        shootVirus(big, Math.atan2(small.bdy, small.bdx));
-      }
+      if (big.type === T.VIRUS) { feedVirus(big, small); return; }
+      big.r = Math.sqrt(big.r * big.r + small.r * small.r); // eksakt massesum, ingen avrunding
       if (small.type === T.VIRUS && big.type === T.PLAYER) popPlayer(big);
     }
     function resolveRigid(a, b) {

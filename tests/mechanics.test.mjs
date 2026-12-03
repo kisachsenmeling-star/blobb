@@ -128,22 +128,28 @@ test('370 masse kjører rett over 240 masse og spiser den; splittet 2x185 kan ik
   assert.equal(q.alive, true, 'to celler på 185 er for små hver for seg');
 });
 
-test('eject: -16 masse, pellet 14 masse, cooldown 3 tick', () => {
+test('eject: -30 masse, pellet 30 masse, cooldown 3 tick, min 40', () => {
   const { w, p } = setup();
   w.spawnPlayer(p, 4500, 4500, 100);
-  p.tx = 9000; p.ty = 4500; p.speedMul = 0; p.ejectHeld = true;
+  p.tx = 9000; p.ty = 4500; p.speedMul = 0; p.ejectHeld = true; // 100 -> 70 -> 40 -> 10, så stopp
   for (let i = 0; i < 6; i++) w.step();
   assert.equal(w.ejected.length, 2);
-  near(massOf(p.cells[0].r), 100 - 2 * 16);
-  near(massOf(w.ejected[0].r), 14);
+  near(massOf(p.cells[0].r), 100 - 2 * 30);
+  near(massOf(w.ejected[0].r), 30);
+  for (let i = 0; i < 6; i++) w.step();
+  assert.equal(w.ejected.length, 3, '40 masse kan skyte ned til 10');
+  near(massOf(p.cells[0].r), 10);
+  for (let i = 0; i < 6; i++) w.step();
+  assert.equal(w.ejected.length, 3, 'under 40 masse: ingen flere skudd');
   for (const e of w.ejected) assert.ok(e.x > 4500);
 });
 
-test('virus: spiser ejecta, skyter nytt virus ved r >= 141.42', () => {
+test('virus: teller pellets, skyter nytt virus etter 7', () => {
   const { w } = setup();
   const v = w.makeNode(T.VIRUS, 4500, 4500, 100); w.viruses.push(v);
-  for (let i = 0; i < 8; i++) {
-    const e = w.makeNode(T.EJECT, 4500, 4500, 36.06); w.setBoost(e, 0, 0); w.ejected.push(e);
+  for (let i = 0; i < 7; i++) {
+    assert.equal(w.viruses.length, 1);
+    const e = w.makeNode(T.EJECT, 4500, 4500, CFG.EJECT_R); w.setBoost(e, 0, 0); w.ejected.push(e);
     w.step();
   }
   assert.equal(w.viruses.length, 2);
@@ -189,7 +195,7 @@ test('decay hvert sekund (0.2 %) og auto-splitt ved r >= 1500', () => {
 
 test('kartgrense reflekterer boost', () => {
   const { w } = setup();
-  const e = w.makeNode(T.EJECT, CFG.MAP - 30, 4500, 36.06); w.setBoost(e, 780, 0); w.ejected.push(e);
+  const e = w.makeNode(T.EJECT, CFG.MAP - 30, 4500, CFG.EJECT_R); w.setBoost(e, 780, 0); w.ejected.push(e);
   w.step();
   assert.ok(e.bdx < 0 && e.x <= CFG.MAP - 18.03 + 1e-9);
 });
@@ -258,4 +264,45 @@ test('trygg spawn + menneskelige boter: passiv spiller på 32 masse overlever >=
     `${times.filter(t => t >= 120).length}/20 levde hele 120 s, ${safe}/20 spawns >= 1500 fra større celler`);
   assert.ok(safe >= 18, `trygge spawns ${safe}`);
   assert.ok(avg >= 30, `snitt ${avg}`);
+});
+
+test('masse bevart: 2000 masse delt i 4 skyter 60 pellets i hjørnet og spiser alle igjen (decay av)', () => {
+  const w = createWorld({ rng: seeded(3), cfg: { ...EMPTY, DECAY_RATE: 0 } });
+  const p = w.addPlayer('A');
+  w.spawnPlayer(p, 700, 700, Math.sqrt(2000 * 100));
+  p.tx = 0; p.ty = 0; p.speedMul = 0; p.splitQueue = 2;
+  w.step();
+  assert.equal(p.cells.length, 4);
+  const before = w.totalMass(p);
+  // spre de 4 cellene i en bue 1000 enheter fra hjørnet, så pellets lander i hjørnet
+  p.cells.forEach((c, i) => {
+    const ang = (8 + i * 25.3) * Math.PI / 180;
+    c.x = c.px = 1000 * Math.cos(ang); c.y = c.py = 1000 * Math.sin(ang); c.boost = 0; c.born = w.tick - 13;
+  });
+  p.ejectHeld = true;
+  // tell skudd via id-er (pellets kan bli spist av egne celler i samme tick)
+  const firstId = w.makeNode(T.FOOD, 0, 0, 1).id;
+  let probes = 0, shots = 0, guard = 0;
+  while (shots < 60 && guard++ < 500) {
+    w.step();
+    shots = w.makeNode(T.FOOD, 0, 0, 1).id - firstId - ++probes;
+  }
+  p.ejectHeld = false;
+  assert.equal(shots, 60);
+  for (let i = 0; i < 40; i++) w.step(); // la pellets lande
+  const inAir = w.ejected.length;
+  const corner = w.ejected.filter(e => Math.hypot(e.x, e.y) < 400).length;
+  const mid = w.totalMass(p) + w.ejected.reduce((a, e) => a + massOf(e.r), 0);
+  p.speedMul = 1;
+  let t = 0;
+  while (w.ejected.length && t++ < 25 * 300) {
+    const c = p.cells.reduce((a, b) => (a.r > b.r ? a : b));
+    const e = w.ejected.reduce((a, b) => (Math.hypot(a.x - c.x, a.y - c.y) < Math.hypot(b.x - c.x, b.y - c.y) ? a : b));
+    p.tx = e.x; p.ty = e.y;
+    w.step();
+  }
+  const after = w.totalMass(p);
+  console.log(`  ${shots} skudd, ${inAir} pellets ute (${corner} innen 400 fra hjørnet); masse før ${before.toFixed(4)}, celler+pellets ${mid.toFixed(4)}, etter ${after.toFixed(4)}, avvik ${(after - before).toExponential(2)}; ${p.cells.length} celler, ${(t * 0.04).toFixed(1)} s for å spise opp`);
+  assert.equal(w.ejected.length, 0);
+  assert.ok(Math.abs(after - before) < 1);
 });
