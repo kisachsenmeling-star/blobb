@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <script id="engine">
 /* ================= JUSTERBARE KONSTANTER ================= */
+const EAT_MASS_RATIO = 1.25;     // spising: byttets masse * 1.25 <= din celles masse
+const EAT_DEPTH_DIV = 3;         // ... og avstand mellom sentre < din radius - byttets radius / 3
 const START_MASS = 32;           // startmasse (radius 56.57)
 const MIN_MASS = 10;             // minstemasse ved decay
 const MERGE_BASE_S = 12;         // merge-tid i sekunder: 12 s ...
@@ -32,7 +34,7 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
     SPEED_BASE: 2.2, SPEED_EXP: -0.45,
     SPLIT_V: 780, SPLIT_EXP: 0.0122, BOOST_DIV: 9,
     NO_COLLIDE_AGE: 13, MERGE_BASE_S, MERGE_MASS_PCT,
-    EAT_RATIO: 1.15, EAT_DIV: 3,
+    EAT_RATIO: Math.sqrt(EAT_MASS_RATIO), EAT_DIV: EAT_DEPTH_DIV,
     EJECT_R: Math.sqrt(EJECT_PELLET_MASS * 100), EJECT_LOSS: Math.sqrt(EJECT_LOSS_MASS * 100), EJECT_V: 780, EJECT_SPREAD: 0.3, EJECT_COOLDOWN: 3,
     DECAY_RATE: 0.002, DECAY_EVERY: 25, BOT_RESPAWN_TICKS: 75
   });
@@ -669,7 +671,10 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
   const lbList = $('lb-list'), massEl = $('hud-mass');
   let hudTimer = 0;
   function updateHud() {
-    massEl.textContent = me && me.alive ? `Masse ${Math.floor(world.totalMass(me))}` : '';
+    if (me && me.alive) {
+      const parts = me.cells.map(c => Math.floor(massOf(c.r))).sort((a, b) => b - a);
+      massEl.textContent = `Masse ${Math.floor(world.totalMass(me))}` + (parts.length > 1 ? ` (${parts.length} celler: ${parts.join(' · ')})` : '');
+    } else massEl.textContent = '';
     lbList.replaceChildren(...world.leaderboard.map(({ p }) => {
       const li = document.createElement('li');
       li.textContent = p.name || 'Uten navn';

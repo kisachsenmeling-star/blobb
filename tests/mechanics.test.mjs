@@ -93,19 +93,39 @@ test('merge: 12 s + 1 % av massen og d < R - r/3', () => {
   assert.ok(b.removed);
 });
 
-test('spising: krever r >= 1.15*r_bytte og d < R - r/3', () => {
-  const mk = rBig => {
+test('spising: byttets masse * 1.25 <= egen masse og d < R - r/3', () => {
+  const mk = (mBig, mSmall, dist = 0) => {
     const { w, p } = setup();
     const q = w.addPlayer('B');
-    w.spawnPlayer(p, 4500, 4500, rBig); w.spawnPlayer(q, 4500, 4500, 100);
+    w.spawnPlayer(p, 4500, 4500, Math.sqrt(mBig * 100)); w.spawnPlayer(q, 4500 + dist, 4500, Math.sqrt(mSmall * 100));
     p.speedMul = q.speedMul = 0;
     w.step();
     return { p, q };
   };
-  assert.equal(mk(114).q.alive, true);
-  const r = mk(116);
-  assert.equal(r.q.alive, false);
-  near(r.p.cells[0].r, Math.sqrt(116 * 116 + 100 * 100));
+  assert.equal(mk(124.9, 100).q.alive, true, '1.249 x masse: ikke spist');
+  const r = mk(125.01, 100);
+  assert.equal(r.q.alive, false, '1.25 x masse: spist');
+  near(massOf(r.p.cells[0].r), 225.01, 1e-6);
+  // dybde: R - r/3 for 370 vs 240 = 192.35 - 51.64 = 140.71
+  assert.equal(mk(370, 240, 140.0).q.alive, false, 'innenfor dybden');
+  assert.equal(mk(370, 240, 141.5).q.alive, true, 'utenfor dybden');
+});
+
+test('370 masse kjører rett over 240 masse og spiser den; splittet 2x185 kan ikke', () => {
+  let { w, p } = setup();
+  let q = w.addPlayer('B');
+  w.spawnPlayer(p, 3000, 4500, Math.sqrt(37000)); w.spawnPlayer(q, 3600, 4500, Math.sqrt(24000));
+  q.speedMul = 0; p.tx = 6000; p.ty = 4500;
+  for (let i = 0; i < 250 && q.alive; i++) w.step();
+  assert.equal(q.alive, false);
+  assert.ok(w.totalMass(p) > 600, "370 + 240 minus litt decay");
+  ({ w, p } = setup());
+  q = w.addPlayer('B');
+  w.spawnPlayer(p, 3000, 4500, Math.sqrt(18500)); w.addCell(p, 3000, 4800, Math.sqrt(18500));
+  w.spawnPlayer(q, 3600, 4500, Math.sqrt(24000));
+  q.speedMul = 0; p.tx = 6000; p.ty = 4500;
+  for (let i = 0; i < 250; i++) w.step();
+  assert.equal(q.alive, true, 'to celler på 185 er for små hver for seg');
 });
 
 test('eject: -16 masse, pellet 14 masse, cooldown 3 tick', () => {
