@@ -76,12 +76,12 @@ test('egne celler < 13 tick kolliderer ikke, deretter masseveid stiv push', () =
   assert.ok(4500 - a.x > 0 && b.x - 4550 > 4 * (4500 - a.x) * 0.9, `a=${a.x} b=${b.x}`);
 });
 
-test('merge: max(30s, 0.2r) og d < R - r/3', () => {
+test('merge: 12 s + 1 % av massen og d < R - r/3', () => {
   const { w, p } = setup();
   w.spawnPlayer(p, 4500, 4500, 100);
   const b = w.addCell(p, 4520, 4500, 50);
   p.speedMul = 0;
-  for (const c of p.cells) c.born = -(30 * 25 - 2);
+  for (const c of p.cells) c.born = -(Math.ceil((12 + 0.01 * 100) * 25) - 2);
   w.step();
   assert.equal(p.cells.length, 2, 'ikke merge før tiden');
   assert.ok(b.x - p.cells[0].x > 100, 'stiv kollisjon før merge-tid');
@@ -108,14 +108,14 @@ test('spising: krever r >= 1.15*r_bytte og d < R - r/3', () => {
   near(r.p.cells[0].r, Math.sqrt(116 * 116 + 100 * 100));
 });
 
-test('eject: -42.43² radius², pellet 36.06, cooldown 3 tick', () => {
+test('eject: -16 masse, pellet 14 masse, cooldown 3 tick', () => {
   const { w, p } = setup();
   w.spawnPlayer(p, 4500, 4500, 100);
   p.tx = 9000; p.ty = 4500; p.speedMul = 0; p.ejectHeld = true;
   for (let i = 0; i < 6; i++) w.step();
   assert.equal(w.ejected.length, 2);
-  near(p.cells[0].r, Math.sqrt(100 * 100 - 2 * 42.43 * 42.43));
-  near(w.ejected[0].r, 36.06);
+  near(massOf(p.cells[0].r), 100 - 2 * 16);
+  near(massOf(w.ejected[0].r), 14);
   for (const e of w.ejected) assert.ok(e.x > 4500);
 });
 
@@ -193,4 +193,25 @@ test('full simulering med 28 boter: stabil, ingen NaN, rask nok', () => {
   assert.ok(deaths > 0, 'boter bør spise hverandre');
   assert.ok(top.mass > 200, 'boter bør vokse');
   assert.ok(ms < 8);
+});
+
+test('startmasse 32, decay stopper ved 10', () => {
+  const { w, p } = setup();
+  w.spawnPlayer(p);
+  near(massOf(p.cells[0].r), 32);
+  near(CFG.START_R, 56.5685424949, 1e-9);
+  near(massOf(CFG.MIN_R), 10);
+});
+
+test('måling: 16-split ved 400 masse -> én celle igjen', () => {
+  const { w, p } = setup();
+  w.spawnPlayer(p, 4500, 4500, 200);
+  p.tx = 4500; p.ty = 4500; p.splitQueue = 4;
+  w.step();
+  assert.equal(p.cells.length, 16);
+  const start = w.tick;
+  while (p.cells.length > 1 && w.tick - start < 25 * 120) w.step();
+  assert.equal(p.cells.length, 1);
+  const sec = (w.tick - start) * 0.04;
+  console.log(`  16-split ved 400 masse -> én celle etter ${sec.toFixed(2)} s (${w.tick - start} tick), sluttmasse ${massOf(p.cells[0].r).toFixed(1)}`);
 });

@@ -2,76 +2,15 @@
 <html lang="no">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Blobb">
-<meta name="theme-color" content="#0b0e1a">
-<link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icon-180.png">
-<link rel="icon" href="icon-192.png">
-<title>Blobb</title>
-<style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e1a; color: #eef;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  #hud-mass { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top));
-    font-weight: 800; font-size: 18px; text-shadow: 0 1px 3px #000; pointer-events: none; }
-  #lb { position: fixed; right: calc(10px + env(safe-area-inset-right)); top: calc(10px + env(safe-area-inset-top));
-    background: rgba(10, 14, 30, .55); border: 1px solid rgba(120, 140, 255, .25); border-radius: 12px;
-    padding: 8px 12px; font-size: 13px; min-width: 130px; pointer-events: none; }
-  #lb h3 { margin: 0 0 4px; font-size: 14px; color: #9fb0ff; letter-spacing: .08em; }
-  #lb ol { margin: 0; padding-left: 20px; }
-  #lb li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
-  #lb li.me { color: #ffd84d; font-weight: 700; }
-  #pad { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom));
-    width: 210px; height: 200px; pointer-events: none; }
-  .btn { position: absolute; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); color: #fff;
-    font-weight: 800; display: flex; align-items: center; justify-content: center; pointer-events: auto;
-    background: rgba(40, 50, 110, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); touch-action: none; }
-  .btn.down { background: rgba(110, 130, 255, .75); }
-  #b-split { width: 104px; height: 104px; right: 0; bottom: 0; font-size: 17px; background: rgba(255, 70, 140, .55); }
-  #b-feed { width: 76px; height: 76px; right: 118px; bottom: 6px; font-size: 14px; }
-  #b-x2 { width: 58px; height: 58px; right: 20px; bottom: 118px; font-size: 16px; }
-  #b-x16 { width: 58px; height: 58px; right: 92px; bottom: 98px; font-size: 15px; }
-  #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: rgba(6, 8, 18, .55); z-index: 10; }
-  #menu.hidden, #pad.hidden { display: none; }
-  .card { background: #151a33; border: 1px solid #2e3770; border-radius: 20px; padding: 24px 22px; width: min(320px, 86vw);
-    text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
-  .logo { font-size: 54px; font-weight: 900; letter-spacing: -.02em; margin: 0 0 4px;
-    background: linear-gradient(90deg, #ff4f9a, #ffd84d, #4dd8ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  #stats { min-height: 20px; color: #aab; font-size: 14px; margin-bottom: 12px; }
-  input { width: 100%; box-sizing: border-box; font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 1px solid #3a4590;
-    background: #0d1124; color: #fff; outline: none; text-align: center; -webkit-user-select: text; user-select: text; }
-  #play { margin-top: 12px; width: 100%; font-size: 20px; font-weight: 800; padding: 13px; border: 0; border-radius: 12px;
-    background: linear-gradient(90deg, #ff4f9a, #ff8a4d); color: #fff; }
-  .hint { margin-top: 12px; font-size: 12px; color: #7780a8; line-height: 1.5; }
-</style>
-</head>
-<body>
-<canvas id="c"></canvas>
-<div id="hud-mass"></div>
-<div id="lb"><h3>TOPP 10</h3><ol id="lb-list"></ol></div>
-<div id="pad" class="hidden">
-  <div class="btn" id="b-x16">16×</div>
-  <div class="btn" id="b-x2">2×</div>
-  <div class="btn" id="b-feed">MATE</div>
-  <div class="btn" id="b-split">SPLITT</div>
-</div>
-<div id="menu">
-  <div class="card">
-    <div class="logo">Blobb</div>
-    <div id="stats"></div>
-    <input id="nick" maxlength="15" placeholder="Kallenavn" autocomplete="off" autocorrect="off" spellcheck="false">
-    <button id="play">Spill</button>
-    <div class="hint">Mobil: dra hvor som helst for å styre.<br>PC: mus · Space splitt · W mate · D 2× · Q 16×</div>
-  </div>
-</div>
-
 <script id="engine">
+/* ================= JUSTERBARE KONSTANTER ================= */
+const START_MASS = 32;           // startmasse (radius 56.57)
+const MIN_MASS = 10;             // minstemasse ved decay
+const MERGE_BASE_S = 12;         // merge-tid i sekunder: 12 s ...
+const MERGE_MASS_PCT = 0.01;     // ... + 1 % av cellens masse (i sekunder)
+const EJECT_LOSS_MASS = 16;      // masse cellen mister per eject
+const EJECT_PELLET_MASS = 14;    // masse i hver pellet
+/* ========================================================= */
 /* Blobb-motor: ren simulering uten DOM. Verdier fra MultiOgar-Edited. */
 (function (root) {
   'use strict';
@@ -80,13 +19,13 @@
     FOOD_COUNT: 2200, FOOD_R: 10, FOOD_SPAWN_PER_TICK: 20,
     VIRUS_COUNT: 30, VIRUS_MAX_COUNT: 100, VIRUS_R: 100, VIRUS_MAX_R: 141.421356237, VIRUS_V: 780,
     POP_MAX_R: 60, BOT_COUNT: 28,
-    START_R: 31.6227766017, MIN_R: 31.6227766017, MAX_R: 1500, MAX_CELLS: 16,
+    START_R: Math.sqrt(START_MASS * 100), MIN_R: Math.sqrt(MIN_MASS * 100), MAX_R: 1500, MAX_CELLS: 16,
     SPLIT_MIN_R: 59.16079783, EJECT_MIN_R: 59.16079783,
     SPEED_BASE: 2.2, SPEED_EXP: -0.45,
     SPLIT_V: 780, SPLIT_EXP: 0.0122, BOOST_DIV: 9,
-    NO_COLLIDE_AGE: 13, MERGE_BASE_S: 30, MERGE_R_FACTOR: 0.2,
+    NO_COLLIDE_AGE: 13, MERGE_BASE_S, MERGE_MASS_PCT,
     EAT_RATIO: 1.15, EAT_DIV: 3,
-    EJECT_R: 36.06, EJECT_LOSS: 42.43, EJECT_V: 780, EJECT_SPREAD: 0.3, EJECT_COOLDOWN: 3,
+    EJECT_R: Math.sqrt(EJECT_PELLET_MASS * 100), EJECT_LOSS: Math.sqrt(EJECT_LOSS_MASS * 100), EJECT_V: 780, EJECT_SPREAD: 0.3, EJECT_COOLDOWN: 3,
     DECAY_RATE: 0.002, DECAY_EVERY: 25, BOT_RESPAWN_TICKS: 75
   });
   const T = Object.freeze({ PLAYER: 0, FOOD: 1, VIRUS: 2, EJECT: 3 });
@@ -173,7 +112,7 @@
       const dx = p.tx - c.x, dy = p.ty - c.y, d = Math.hypot(dx, dy);
       const s = Math.min(d, speedOf(c.r) * p.speedMul);
       if (d > 0 && s > 0) { c.x += dx / d * s; c.y += dy / d * s; }
-      const base = Math.max(cfg.MERGE_BASE_S, c.r * cfg.MERGE_R_FACTOR) * 25;
+      const base = (cfg.MERGE_BASE_S + cfg.MERGE_MASS_PCT * massOf(c.r)) * 25;
       c.canRemerge = age(c) >= base;
     }
     function splitPlayerCell(p, parent, angle, mass) {
@@ -457,6 +396,75 @@
   root.BlobbEngine = { createWorld, CFG, T, massOf };
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Blobb">
+<meta name="theme-color" content="#0b0e1a">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>Blobb</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e1a; color: #eef;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #hud-mass { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top));
+    font-weight: 800; font-size: 18px; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #lb { position: fixed; right: calc(10px + env(safe-area-inset-right)); top: calc(10px + env(safe-area-inset-top));
+    background: rgba(10, 14, 30, .55); border: 1px solid rgba(120, 140, 255, .25); border-radius: 12px;
+    padding: 8px 12px; font-size: 13px; min-width: 130px; pointer-events: none; }
+  #lb h3 { margin: 0 0 4px; font-size: 14px; color: #9fb0ff; letter-spacing: .08em; }
+  #lb ol { margin: 0; padding-left: 20px; }
+  #lb li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
+  #lb li.me { color: #ffd84d; font-weight: 700; }
+  #pad { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom));
+    width: 210px; height: 200px; pointer-events: none; }
+  .btn { position: absolute; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); color: #fff;
+    font-weight: 800; display: flex; align-items: center; justify-content: center; pointer-events: auto;
+    background: rgba(40, 50, 110, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); touch-action: none; }
+  .btn.down { background: rgba(110, 130, 255, .75); }
+  #b-split { width: 104px; height: 104px; right: 0; bottom: 0; font-size: 17px; background: rgba(255, 70, 140, .55); }
+  #b-feed { width: 76px; height: 76px; right: 118px; bottom: 6px; font-size: 14px; }
+  #b-x2 { width: 58px; height: 58px; right: 20px; bottom: 118px; font-size: 16px; }
+  #b-x16 { width: 58px; height: 58px; right: 92px; bottom: 98px; font-size: 15px; }
+  #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(6, 8, 18, .55); z-index: 10; }
+  #menu.hidden, #pad.hidden { display: none; }
+  .card { background: #151a33; border: 1px solid #2e3770; border-radius: 20px; padding: 24px 22px; width: min(320px, 86vw);
+    text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  .logo { font-size: 54px; font-weight: 900; letter-spacing: -.02em; margin: 0 0 4px;
+    background: linear-gradient(90deg, #ff4f9a, #ffd84d, #4dd8ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  #stats { min-height: 20px; color: #aab; font-size: 14px; margin-bottom: 12px; }
+  input { width: 100%; box-sizing: border-box; font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 1px solid #3a4590;
+    background: #0d1124; color: #fff; outline: none; text-align: center; -webkit-user-select: text; user-select: text; }
+  #play { margin-top: 12px; width: 100%; font-size: 20px; font-weight: 800; padding: 13px; border: 0; border-radius: 12px;
+    background: linear-gradient(90deg, #ff4f9a, #ff8a4d); color: #fff; }
+  .hint { margin-top: 12px; font-size: 12px; color: #7780a8; line-height: 1.5; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud-mass"></div>
+<div id="lb"><h3>TOPP 10</h3><ol id="lb-list"></ol></div>
+<div id="pad" class="hidden">
+  <div class="btn" id="b-x16">16×</div>
+  <div class="btn" id="b-x2">2×</div>
+  <div class="btn" id="b-feed">MATE</div>
+  <div class="btn" id="b-split">SPLITT</div>
+</div>
+<div id="menu">
+  <div class="card">
+    <div class="logo">Blobb</div>
+    <div id="stats"></div>
+    <input id="nick" maxlength="15" placeholder="Kallenavn" autocomplete="off" autocorrect="off" spellcheck="false">
+    <button id="play">Spill</button>
+    <div class="hint">Mobil: dra hvor som helst for å styre.<br>PC: mus · Space splitt · W mate · D 2× · Q 16×</div>
+  </div>
+</div>
+
 
 <script>
 (function () {
