@@ -40,10 +40,17 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
     DECAY_RATE: 0.002, DECAY_EVERY: 25, BOT_RESPAWN_TICKS: 75
   });
   const T = Object.freeze({ PLAYER: 0, FOOD: 1, VIRUS: 2, EJECT: 3 });
-  const BOT_NAMES = ['Gelé', 'Boble', 'Klumpen', 'Mjau', 'Tåke', 'Pixel', 'Sopp', 'Kanel', 'Nordlys', 'Fjord',
-    'Troll', 'Bølle', 'Snøball', 'Lakris', 'Muffin', 'Plomme', 'Komet', 'Rakett', 'Vaffel', 'Brunost',
-    'Taco', 'Ninja', 'Robot', 'Zebra', 'Orkan', 'Polar', 'Kaktus', 'Tuba', 'Smultring', 'Gnist'];
-  const FOOD_COLORS = ['#ff5c8a', '#ffb84d', '#ffe44d', '#7dff6b', '#4dffd2', '#4db8ff', '#8a6bff', '#e86bff'];
+  const BOT_NAMES = ['Gelé', 'Norge', 'Klumpen', 'Japan', 'Tåke', 'Sverige', 'Sopp', 'Italia', 'Nordlys', 'Frankrike',
+    'Troll', 'Tyskland', 'Snøball', 'Danmark', 'Muffin', 'Island', 'Komet', 'Ukraina', 'Vaffel', 'Sveits',
+    'Taco', 'Finland', 'Robot', 'Polen', 'Orkan', 'Irland', 'Kaktus', 'Estland', 'Smultring', 'Gnist'];
+  // Blobb-fargeformel: tilfeldig fargetone, metning 80 %, lyshet 55 %
+  function hslToRgb(h, s, l) {
+    const a = s * Math.min(l, 1 - l);
+    const f = n => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+    return [f(0), f(8), f(4)];
+  }
+  const rgbStr = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+  const FOOD_COLORS = Array.from({ length: 24 }, (_, i) => rgbStr(hslToRgb(i * 15, 0.8, 0.55)));
   const massOf = r => r * r / 100;
 
   function createWorld(opts) {
@@ -61,7 +68,7 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
 
     const age = c => w.tick - c.born;
     const rand = (a, b) => a + rng() * (b - a);
-    const hsl = () => `hsl(${Math.floor(rng() * 360)},${Math.floor(rand(70, 90))}%,${Math.floor(rand(55, 62))}%)`;
+    const hsl = () => rgbStr(hslToRgb(rng() * 360, 0.8, 0.55));
 
     function makeNode(type, x, y, r) {
       return { id: nextId++, type, x, y, r, px: x, py: y, pr: r, color: '#fff', colorIdx: 0, owner: null,
@@ -475,26 +482,28 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
 <link rel="icon" href="icon-192.png">
 <title>Blobb</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e1a; color: #eef;
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #e9dfcf; color: #eef;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
   #hud-mass { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top));
-    font-weight: 800; font-size: 18px; text-shadow: 0 1px 3px #000; pointer-events: none; }
+    font-weight: 800; font-size: 16px; color: #fff; background: rgba(0,0,0,.4); padding: 6px 12px; border-radius: 10px;
+    pointer-events: none; }
+  #hud-mass:empty { display: none; }
   #lb { position: fixed; right: calc(10px + env(safe-area-inset-right)); top: calc(10px + env(safe-area-inset-top));
-    background: rgba(10, 14, 30, .55); border: 1px solid rgba(120, 140, 255, .25); border-radius: 12px;
+    background: rgba(0, 0, 0, .4); color: #fff; border-radius: 12px;
     padding: 8px 12px; font-size: 13px; min-width: 130px; pointer-events: none; }
-  #lb h3 { margin: 0 0 4px; font-size: 14px; color: #9fb0ff; letter-spacing: .08em; }
+  #lb h3 { margin: 0 0 4px; font-size: 14px; color: #fff; letter-spacing: .08em; }
   #lb ol { margin: 0; padding-left: 20px; }
   #lb li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
-  #lb li.me { color: #ffd84d; font-weight: 700; }
+  #lb li.me { color: #ff8a8a; font-weight: 700; }
   #pad { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom));
     width: 210px; height: 200px; pointer-events: none; }
   .btn { position: absolute; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); color: #fff;
     font-weight: 800; display: flex; align-items: center; justify-content: center; pointer-events: auto;
-    background: rgba(40, 50, 110, .55); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); touch-action: none; }
-  .btn.down { background: rgba(110, 130, 255, .75); }
-  #b-split { width: 104px; height: 104px; right: 0; bottom: 0; font-size: 17px; background: rgba(255, 70, 140, .55); }
+    background: rgba(0, 0, 0, .4); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); touch-action: none; }
+  .btn.down { background: rgba(0, 0, 0, .65); }
+  #b-split { width: 104px; height: 104px; right: 0; bottom: 0; font-size: 17px; }
   #b-feed { width: 76px; height: 76px; right: 118px; bottom: 6px; font-size: 14px; }
   #b-x2 { width: 58px; height: 58px; right: 20px; bottom: 118px; font-size: 16px; }
   #b-x16 { width: 58px; height: 58px; right: 92px; bottom: 98px; font-size: 15px; }
@@ -510,6 +519,10 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
     background: #0d1124; color: #fff; outline: none; text-align: center; -webkit-user-select: text; user-select: text; }
   #play { margin-top: 12px; width: 100%; font-size: 20px; font-weight: 800; padding: 13px; border: 0; border-radius: 12px;
     background: linear-gradient(90deg, #ff4f9a, #ff8a4d); color: #fff; }
+  .skinrow { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  #skin-prev { width: 52px; height: 52px; border-radius: 50%; background: #0d1124; border: 2px solid #3a4590; flex: none; }
+  .ghost { flex: 1; font-size: 15px; font-weight: 700; padding: 10px; border-radius: 10px; border: 1px solid #3a4590;
+    background: #1d2347; color: #fff; }
   .hint { margin-top: 12px; font-size: 12px; color: #7780a8; line-height: 1.5; }
 </style>
 </head>
@@ -528,6 +541,12 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
     <div class="logo">Blobb</div>
     <div id="stats"></div>
     <input id="nick" maxlength="15" placeholder="Kallenavn" autocomplete="off" autocorrect="off" spellcheck="false">
+    <div class="skinrow">
+      <canvas id="skin-prev" width="104" height="104"></canvas>
+      <button id="skin-btn" class="ghost">Velg skin</button>
+      <button id="skin-clear" class="ghost">Fjern</button>
+      <input type="file" id="skin-file" accept="image/*" hidden>
+    </div>
     <button id="play">Spill</button>
     <div class="hint">Mobil: dra hvor som helst for å styre.<br>PC: mus · Space splitt · W mate · D 2× · Q 16×</div>
   </div>
@@ -563,7 +582,7 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
   dotTile.width = dotTile.height = 64;
   (function () {
     const g = dotTile.getContext('2d');
-    g.fillStyle = 'rgba(130,150,255,0.22)';
+    g.fillStyle = 'rgba(90,60,30,0.16)';
     g.beginPath(); g.arc(32, 32, 3, 0, Math.PI * 2); g.fill();
   })();
   const dotPattern = ctx.createPattern(dotTile, 'repeat');
@@ -692,10 +711,132 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
     }));
   }
 
+  // ---------- skins ----------
+  const SKIN_PX = 256;
+  const skinCache = new Map();
+  let mySkin = null;
+  const makeSkinCanvas = () => { const c = document.createElement('canvas'); c.width = c.height = SKIN_PX; return c; };
+  const FLAGS = {
+    norge: ['nordic', '#BA0C2F', '#fff', '#00205B'], sverige: ['nordic', '#006AA7', '#FECC00'], danmark: ['nordic', '#C8102E', '#fff'],
+    finland: ['nordic', '#fff', '#003580'], island: ['nordic', '#02529C', '#fff', '#DC1E35'],
+    tyskland: ['h', '#000', '#DD0000', '#FFCE00'], nederland: ['h', '#AE1C28', '#fff', '#21468B'], østerrike: ['h', '#C8102E', '#fff', '#C8102E'],
+    russland: ['h', '#fff', '#0039A6', '#D52B1E'], estland: ['h', '#0072CE', '#000', '#fff'], litauen: ['h', '#FDB913', '#006A44', '#C1272D'],
+    ungarn: ['h', '#CE2939', '#fff', '#477050'], bulgaria: ['h', '#fff', '#00966E', '#D62612'], jemen: ['h', '#CE1126', '#fff', '#000'],
+    'sierra leone': ['h', '#1EB53A', '#fff', '#0072C6'], gabon: ['h', '#009E60', '#FCD116', '#3A75C4'], armenia: ['h', '#D90012', '#0033A0', '#F2A800'],
+    colombia: ['h', '#FCD116', '#FCD116', '#003893', '#CE1126'], polen: ['h', '#fff', '#DC143C'], ukraina: ['h', '#0057B7', '#FFD700'],
+    indonesia: ['h', '#CE1126', '#fff'], monaco: ['h', '#CE1126', '#fff'],
+    frankrike: ['v', '#002395', '#fff', '#ED2939'], italia: ['v', '#009246', '#fff', '#CE2B37'], irland: ['v', '#169B62', '#fff', '#FF883E'],
+    belgia: ['v', '#000', '#FAE042', '#ED2939'], nigeria: ['v', '#008751', '#fff', '#008751'], romania: ['v', '#002B7F', '#FCD116', '#CE1126'],
+    mali: ['v', '#14B53A', '#FCD116', '#CE1126'], peru: ['v', '#D91023', '#fff', '#D91023'], tsjad: ['v', '#002664', '#FECB00', '#C60C30'],
+    japan: ['disc', '#fff', '#BC002D', 0.5], bangladesh: ['disc', '#006A4E', '#F42A41', 0.45], sveits: ['cross', '#DA291C', '#fff']
+  };
+  const FLAG_ALIASES = { norway: 'norge', sweden: 'sverige', denmark: 'danmark', iceland: 'island', germany: 'tyskland',
+    holland: 'nederland', netherlands: 'nederland', austria: 'østerrike', russia: 'russland', estonia: 'estland', lithuania: 'litauen',
+    hungary: 'ungarn', yemen: 'jemen', poland: 'polen', ukraine: 'ukraina', france: 'frankrike', italy: 'italia', ireland: 'irland',
+    belgium: 'belgia', chad: 'tsjad', switzerland: 'sveits' };
+  function drawFlag(spec) {
+    const c = makeSkinCanvas(), g = c.getContext('2d'), S = SKIN_PX;
+    const [type, ...col] = spec;
+    if (type === 'h') col.forEach((cl, i) => { g.fillStyle = cl; g.fillRect(0, i * S / col.length, S, S / col.length + 1); });
+    else if (type === 'v') col.forEach((cl, i) => { g.fillStyle = cl; g.fillRect(i * S / col.length, 0, S / col.length + 1, S); });
+    else if (type === 'nordic') {
+      g.fillStyle = col[0]; g.fillRect(0, 0, S, S);
+      const cx = S * 0.38, w1 = S * 0.22, w2 = S * 0.11;
+      g.fillStyle = col[1]; g.fillRect(cx - w1 / 2, 0, w1, S); g.fillRect(0, S / 2 - w1 / 2, S, w1);
+      if (col[2]) { g.fillStyle = col[2]; g.fillRect(cx - w2 / 2, 0, w2, S); g.fillRect(0, S / 2 - w2 / 2, S, w2); }
+    } else if (type === 'disc') {
+      g.fillStyle = col[0]; g.fillRect(0, 0, S, S);
+      g.fillStyle = col[1]; g.beginPath(); g.arc(S * col[2], S / 2, S * 0.24, 0, Math.PI * 2); g.fill();
+    } else if (type === 'cross') {
+      g.fillStyle = col[0]; g.fillRect(0, 0, S, S);
+      g.fillStyle = col[1]; g.fillRect(S * 0.4, S * 0.2, S * 0.2, S * 0.6); g.fillRect(S * 0.2, S * 0.4, S * 0.6, S * 0.2);
+    }
+    return c;
+  }
+  const EMOJIS = ['😎', '🐸', '👾', '🍩', '🌵', '🐙', '🔥', '⭐', '🍉', '🐼', '🤖', '👻'];
+  function botSkin(p) {
+    const c = makeSkinCanvas(), g = c.getContext('2d'), S = SKIN_PX;
+    const kind = p.id % 3;
+    if (kind === 0) {
+      g.font = `${S * 0.5}px serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(EMOJIS[p.id % EMOJIS.length], S / 2, S * 0.3);
+    } else if (kind === 1) {
+      g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = S * 0.07;
+      for (let i = -S; i < 2 * S; i += S * 0.2) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + S, S); g.stroke(); }
+    } else {
+      g.fillStyle = 'rgba(255,255,255,0.3)';
+      for (let y = S * 0.1; y < S; y += S * 0.2) for (let x = S * 0.1; x < S; x += S * 0.2) { g.beginPath(); g.arc(x, y, S * 0.05, 0, Math.PI * 2); g.fill(); }
+    }
+    return c;
+  }
+  function flagFor(name) {
+    const key = String(name || '').trim().toLowerCase();
+    const k = FLAGS[key] ? key : FLAG_ALIASES[key];
+    if (!k) return null;
+    if (!skinCache.has('f:' + k)) skinCache.set('f:' + k, drawFlag(FLAGS[k]));
+    return skinCache.get('f:' + k);
+  }
+  function skinFor(p) {
+    if (p === me && mySkin) return mySkin;
+    const flag = flagFor(p.name);
+    if (flag) return flag;
+    if (!p.isBot) return null;
+    if (!skinCache.has('b:' + p.id)) skinCache.set('b:' + p.id, botSkin(p));
+    return skinCache.get('b:' + p.id);
+  }
+  const skinPrev = $('skin-prev'), skinFile = $('skin-file');
+  function drawSkinPreview() {
+    const g = skinPrev.getContext('2d');
+    g.clearRect(0, 0, skinPrev.width, skinPrev.height);
+    const src = mySkin || flagFor(nick.value);
+    if (!src) return;
+    g.save(); g.beginPath(); g.arc(52, 52, 52, 0, Math.PI * 2); g.clip();
+    g.drawImage(src, 0, 0, 104, 104); g.restore();
+  }
+  function cropToCircle(img) {
+    const c = makeSkinCanvas(), g = c.getContext('2d');
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    g.beginPath(); g.arc(SKIN_PX / 2, SKIN_PX / 2, SKIN_PX / 2, 0, Math.PI * 2); g.clip();
+    g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, SKIN_PX, SKIN_PX);
+    return c;
+  }
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Kunne ikke lese bildet'));
+      img.src = src;
+    });
+  }
+  $('skin-btn').addEventListener('click', () => skinFile.click());
+  $('skin-clear').addEventListener('click', () => { mySkin = null; localStorage.removeItem('blobb-skin'); drawSkinPreview(); });
+  skinFile.addEventListener('change', async () => {
+    const file = skinFile.files && skinFile.files[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    try {
+      mySkin = cropToCircle(await loadImage(url));
+      try { localStorage.setItem('blobb-skin', mySkin.toDataURL('image/png')); }
+      catch (_) { statsEl.textContent = 'Skinet er brukt, men for stort til å huskes til neste gang.'; }
+      drawSkinPreview();
+    } catch (err) {
+      statsEl.textContent = err.message;
+    } finally {
+      URL.revokeObjectURL(url); skinFile.value = '';
+    }
+  });
+  nick.addEventListener('input', drawSkinPreview);
+  const savedSkin = localStorage.getItem('blobb-skin');
+  if (savedSkin) loadImage(savedSkin).then(img => { mySkin = cropToCircle(img); drawSkinPreview(); }).catch(() => localStorage.removeItem('blobb-skin'));
+  else drawSkinPreview();
+
   // ---------- render ----------
   const darker = new Map();
-  function strokeOf(color) {
-    if (!darker.has(color)) darker.set(color, color.replace(/(\d+)%\)$/, (_, l) => `${Math.max(0, l - 18)}%)`));
+  function strokeOf(color) { // samme farge x 0.9 per kanal
+    if (!darker.has(color)) {
+      const c = (color.match(/\d+/g) || [0, 0, 0]).slice(0, 3).map(v => Math.round(v * 0.9));
+      darker.set(color, `rgb(${c[0]},${c[1]},${c[2]})`);
+    }
     return darker.get(color);
   }
   function drawVirus(x, y, r) {
@@ -707,28 +848,28 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
       ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
     }
     ctx.closePath();
-    ctx.fillStyle = 'rgba(255, 61, 139, 0.55)'; ctx.fill();
-    ctx.lineWidth = 6; ctx.strokeStyle = '#ff9cc4'; ctx.stroke();
+    ctx.fillStyle = '#ff3d8b'; ctx.fill();
+    ctx.lineWidth = 6; ctx.strokeStyle = '#e6377d'; ctx.stroke();
   }
   function drawCell(n, x, y, r, z) {
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fillStyle = n.color; ctx.fill();
-    ctx.lineWidth = Math.max(r * 0.07, 2 / z); ctx.strokeStyle = strokeOf(n.color); ctx.stroke();
-    // glans
-    ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.38, r * 0.18, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fill();
+    const skin = n.type === T.PLAYER ? skinFor(n.owner) : null;
+    if (skin && r * z > 5) { ctx.save(); ctx.clip(); ctx.drawImage(skin, x - r, y - r, r * 2, r * 2); ctx.restore(); }
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.lineWidth = Math.max(r * 0.05, 3); ctx.strokeStyle = strokeOf(n.color); ctx.stroke();
     if (n.type !== T.PLAYER || r * z < 14) return;
     const fs = Math.max(r * 0.36, 10 / z);
     ctx.font = `800 ${fs}px -apple-system, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.lineWidth = fs * 0.14; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.fillStyle = '#fff';
+    ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.16; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
     const name = n.owner.name;
     if (name) { ctx.strokeText(name, x, y); ctx.fillText(name, x, y); }
     if (r * z > 26) {
-      const ms = fs * 0.55; ctx.font = `700 ${ms}px -apple-system, sans-serif`;
+      const ms = fs * 0.55; ctx.font = `800 ${ms}px -apple-system, sans-serif`;
       const t = String(Math.floor(massOf(n.r)));
-      const yy = y + fs * 0.75;
-      ctx.lineWidth = ms * 0.14; ctx.strokeText(t, x, yy); ctx.fillText(t, x, yy);
+      const yy = y + fs * 0.78;
+      ctx.lineWidth = ms * 0.16; ctx.strokeText(t, x, yy); ctx.fillText(t, x, yy);
     }
   }
   function render(alpha, dt) {
@@ -741,11 +882,11 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
     }
     const z = cam.zoom;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0b0e1a'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#e9dfcf'; ctx.fillRect(0, 0, W, H);
     ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * (W / 2 - cam.x * z), dpr * (H / 2 - cam.y * z));
     const vx0 = cam.x - W / 2 / z, vx1 = cam.x + W / 2 / z, vy0 = cam.y - H / 2 / z, vy1 = cam.y + H / 2 / z;
     const S = CFG.MAP;
-    ctx.fillStyle = '#10142a'; ctx.fillRect(0, 0, S, S);
+    ctx.fillStyle = '#fff7ec'; ctx.fillRect(0, 0, S, S);
     if (z > 0.12) {
       ctx.fillStyle = dotPattern;
       ctx.fillRect(Math.max(0, vx0), Math.max(0, vy0), Math.min(S, vx1) - Math.max(0, vx0), Math.min(S, vy1) - Math.max(0, vy0));
@@ -782,10 +923,10 @@ const BOT_SPLITKILL_MAX_RATIO = 0.40;        // aggressive split-dreper bare må
       const dx = j.x - j.ox, dy = j.y - j.oy, len = Math.hypot(dx, dy), m = Math.min(len, JOY_R);
       const kx = len ? j.ox + dx / len * m : j.ox, ky = len ? j.oy + dy / len * m : j.oy;
       ctx.beginPath(); ctx.arc(j.ox, j.oy, JOY_R, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill();
-      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.stroke();
+      ctx.fillStyle = 'rgba(0,0,0,0.06)'; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.stroke();
       ctx.beginPath(); ctx.arc(kx, ky, 28, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fill();
     }
   }
 
