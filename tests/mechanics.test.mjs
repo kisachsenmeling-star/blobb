@@ -94,7 +94,7 @@ test('merge: felles timer 12 s + 1 % av total masse; kjede-klynge slås sammen i
   near(q.cells[0].x, 4190, 1e-6);
 });
 
-test('spising: byttets masse * 1.25 <= egen masse og d < R - r/3', () => {
+test('spising: byttets masse * 1.25 <= egen masse og d < R - r/5', () => {
   const mk = (mBig, mSmall, dist = 0) => {
     const { w, p } = setup();
     const q = w.addPlayer('B');
@@ -107,9 +107,9 @@ test('spising: byttets masse * 1.25 <= egen masse og d < R - r/3', () => {
   const r = mk(125.01, 100);
   assert.equal(r.q.alive, false, '1.25 x masse: spist');
   near(massOf(r.p.cells[0].r), 225.01, 1e-6);
-  // dybde: R - r/3 for 370 vs 240 = 192.35 - 51.64 = 140.71
-  assert.equal(mk(370, 240, 140.0).q.alive, false, 'innenfor dybden');
-  assert.equal(mk(370, 240, 141.5).q.alive, true, 'utenfor dybden');
+  // dybde: R - r/5 for 370 vs 240 = 192.35 - 30.98 = 161.37
+  assert.equal(mk(370, 240, 161.0).q.alive, false, 'innenfor dybden');
+  assert.equal(mk(370, 240, 161.8).q.alive, true, 'utenfor dybden');
 });
 
 test('370 masse kjører rett over 240 masse og spiser den; splittet 2x185 kan ikke', () => {
@@ -405,4 +405,13 @@ test('merge-timer: 14 s ved 2000, 23 s ved 5000; virus-sprekk nullstiller ikke, 
   q.splitQueue = 1; w2.step();
   assert.equal(q.cells.length, 4);
   assert.ok(q.mergeAt > t2, 'egen splitt starter timeren på nytt');
+});
+
+test('bot-mot-bot-drap: 5 minutter uten meg, minst 15 drap', () => {
+  const w = createWorld({ rng: seeded(77) });
+  w.populate();
+  for (let i = 0; i < 25 * 300; i++) w.step();
+  const st = w.stats;
+  console.log(`  drap (bot døde helt): ${st.botKills}, uten split ${st.botKillsNoSplit}; celler spist bot-mot-bot: ${st.botCellKills}, uten split ${st.botCellKillsNoSplit}; jakt-splitter ${st.huntSplits}`);
+  assert.ok(st.botKills >= 15, `drap ${st.botKills}`);
 });
