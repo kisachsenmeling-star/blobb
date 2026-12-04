@@ -338,3 +338,43 @@ test('16-split ved 2000 masse uten styring: tick fra første merge til én celle
   near(massOf(p.cells[0].r), 2000, 1e-6);
   console.log(`  ${w.tick - first + 1} tick fra første merge til én celle (merge-hendelser ${w.stats.merges})`);
 });
+
+test('minions MAT MEG: 10 minions øker massen min over 60 s', () => {
+  const w = createWorld({ rng: seeded(11), cfg: { BOT_COUNT: 0 } });
+  w.populate();
+  const me = w.addPlayer('Meg');
+  w.spawnPlayer(me, 4500, 4500, Math.sqrt(200 * 100));
+  me.speedMul = 0;
+  w.setMinions({ owner: me, on: true, mode: 'feed', count: 10 });
+  assert.equal(w.players.filter(p => p.isMinion).length, 10);
+  const before = w.totalMass(me);
+  for (let i = 0; i < 25 * 60; i++) w.step();
+  const after = w.totalMass(me);
+  assert.equal(w.leaderboard.some(e => e.p.isMinion), false, 'ikke på topplisten');
+  console.log(`  MAT MEG: masse ${before.toFixed(0)} -> ${after.toFixed(0)} på 60 s; ${w.stats.minionEaten} minions spist av meg, ${w.stats.minionSpawns} spawns`);
+  assert.ok(after > before);
+  w.setMinions({ on: false });
+  assert.equal(w.players.filter(p => p.isMinion).length, 0, 'av = borte med en gang');
+});
+
+test('minions SIRKEL: hver minion skyter seg bort og respawner', () => {
+  const w = createWorld({ rng: seeded(12), cfg: { BOT_COUNT: 0 } });
+  w.populate();
+  const me = w.addPlayer('Meg');
+  w.spawnPlayer(me, 4500, 4500, Math.sqrt(200 * 100));
+  w.setMinions({ owner: me, on: true, mode: 'circle', count: 10 });
+  const minions = w.players.filter(p => p.isMinion);
+  const vanished = new Map(minions.map(m => [m, 0])), respawned = new Map(minions.map(m => [m, 0]));
+  const wasAlive = new Map(minions.map(m => [m, true]));
+  for (let i = 0; i < 25 * 10; i++) {
+    w.step();
+    for (const m of minions) {
+      if (wasAlive.get(m) && !m.alive) vanished.set(m, vanished.get(m) + 1);
+      if (!wasAlive.get(m) && m.alive) respawned.set(m, respawned.get(m) + 1);
+      wasAlive.set(m, m.alive);
+    }
+  }
+  const v = [...vanished.values()], r = [...respawned.values()];
+  console.log(`  SIRKEL 10 s: forsvant per minion ${JSON.stringify(v)}, respawnet ${JSON.stringify(r)}, pellets ute ${w.ejected.length}`);
+  assert.ok(v.every(x => x >= 1) && r.every(x => x >= 1));
+});

@@ -16,6 +16,14 @@ const EJECT_MIN_MASS = 40;       // minste cellemasse for å skyte ut (cellen g�
 const VIRUS_FEED_SHOTS = 7;      // antall pellets et virus må spise før det skyter et nytt virus
 const SAFE_SPAWN_DIST = 1500;    // spawn minst så langt fra celler større enn deg
 const SAFE_SPAWN_TRIES = 30;     // antall tilfeldige forsøk; ellers velges den tryggeste
+const MINION_COUNT = 10;                        // standard antall minions (valg: 5, 10, 20, 30)
+const MINION_COUNTS = [5, 10, 20, 30];
+const MINION_FEED_RANGE = 400;                  // innen så langt fra min nærmeste celle begynner de å mate
+const MINION_START_MASS = 100;                  // masse ved spawn
+const MINION_RESPAWN_MS = [1000, 2000];         // respawn etter 1–2 s
+const MINION_CIRCLE_STEP_DEG = 20;              // SIRKEL: grader mellom hvert skudd
+const MINION_ROUTE_WIDTH = 200;                 // tar med mat innenfor så langt fra ruta
+const MINION_DANGER_EDGE = 300;                 // unngår celler som kan spise dem innen denne avstanden
 const BOT_VIEW = { W: 1920, H: 1080 };          // boten ser det en spiller ser på denne skjermen
 const BOT_REACTION = [6, 12];                   // ny beslutning hvert 6.–12. tick (240–480 ms)
 const BOT_PERSONALITY = { farmer: 0.40, normal: 0.40, aggressive: 0.20 }; // andel per personlighet
@@ -144,7 +152,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       leaderboard: [], onDeath: null, rng, teams: [],
       stats: { splitKills: 0, virusShots: 0, virusShotsAimed: 0, shotVirusPops: 0, frenzies: 0, alliances: 0, betrayals: 0,
         escapes: 0, botDeaths: 0, escapeSplits: 0, escapeEjects: 0, jukes: 0, hides: 0, parasites: 0, baits: 0,
-        merges: 0, allyFeeds: 0, allyOffers: 0, popFeeds: 0, virusEatenByBots: 0 }
+        merges: 0, minionSpawns: 0, minionVanish: 0, minionEaten: 0, allyFeeds: 0, allyOffers: 0, popFeeds: 0, virusEatenByBots: 0 }
     };
 
     const age = c => w.tick - c.born;
@@ -273,10 +281,16 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       if (p.lastEject !== null && w.tick - p.lastEject < cfg.EJECT_COOLDOWN) return;
       p.lastEject = w.tick;
       for (const c of p.cells.slice()) {
-        if (c.r * c.r < cfg.EJECT_MIN_R * cfg.EJECT_MIN_R - 1e-9) continue;
         const ns = c.r * c.r - cfg.EJECT_LOSS * cfg.EJECT_LOSS;
-        if (ns < cfg.MIN_R * cfg.MIN_R - 1e-9) continue;
-        c.r = Math.sqrt(ns);
+        let vanish = false;
+        if (p.ejectNoMin) { // minion i SIRKEL: hvert skudd trekker EJECT_MASS, under 0 => forsvinner
+          if (ns < -1e-9) { removeNode(c); w.stats.minionVanish++; continue; }
+          vanish = ns < 1e-9;
+        } else {
+          if (c.r * c.r < cfg.EJECT_MIN_R * cfg.EJECT_MIN_R - 1e-9) continue;
+          if (ns < cfg.MIN_R * cfg.MIN_R - 1e-9) continue;
+        }
+        c.r = Math.sqrt(Math.max(ns, 0));
         const aim = p.ejectAim || { x: p.tx, y: p.ty };
         let dx = aim.x - c.x, dy = aim.y - c.y;
         const sq = Math.hypot(dx, dy);
@@ -285,6 +299,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
         e.color = c.color; e.shooter = p;
         setBoost(e, cfg.EJECT_V, Math.atan2(dy, dx) + rng() * 2 * cfg.EJECT_SPREAD - cfg.EJECT_SPREAD);
         w.ejected.push(e);
+        if (vanish) { removeNode(c); w.stats.minionVanish++; }
       }
     }
     function autoSplit(c, p) {
@@ -369,6 +384,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       }
       removeNode(small);
       if (small.type === T.EJECT && small.shooter && big.type === T.PLAYER) onPelletEaten(big.owner, small.shooter);
+      if (small.type === T.PLAYER && small.owner.isMinion && big.owner === w.minionCfg.owner) w.stats.minionEaten++;
       if (big.type === T.VIRUS) { feedVirus(big, small); return; }
       big.r = Math.sqrt(big.r * big.r + small.r * small.r); // eksakt massesum, ingen avrunding
       if (small.type === T.VIRUS && big.type === T.PLAYER) popPlayer(big);
@@ -959,12 +975,75 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       clampTarget(p);
     }
 
+    // ================= MINIONS =================
+    w.minionCfg = { owner: null, on: false, mode: 'feed', count: MINION_COUNT };
+    function minionRespawnTicks() {
+      return randInt(Math.round(MINION_RESPAWN_MS[0] / cfg.TICK_MS), Math.round(MINION_RESPAWN_MS[1] / cfg.TICK_MS));
+    }
+    function spawnMinion(m) {
+      spawnPlayer(m, undefined, undefined, Math.sqrt(MINION_START_MASS * 100));
+      m.ejectHeld = false; m.ejectAim = null; m.speedMul = 1; m.circleAngle = rng() * 2 * Math.PI; m.lastCircleEject = -1;
+      w.stats.minionSpawns++;
+    }
+    function setMinions(opts) {
+      Object.assign(w.minionCfg, opts);
+      const mc = w.minionCfg, want = mc.on && mc.owner ? mc.count : 0;
+      const list = w.players.filter(q => q.isMinion);
+      for (const m of list.slice(want)) { for (const c of m.cells.slice()) removeNode(c); m.alive = false; }
+      w.players = w.players.filter(q => !q.isMinion || list.indexOf(q) < want);
+      w.cells = w.cells.filter(c => !c.removed);
+      for (let i = list.length; i < want; i++) { const m = addPlayer('Minion', false); m.isMinion = true; spawnMinion(m); }
+    }
+    function minionThink(m) {
+      const mc = w.minionCfg;
+      let big = m.cells[0];
+      for (const c of m.cells) if (c.r > big.r) big = c;
+      if (mc.mode === 'circle') { // står stille og skyter i roterende sirkel
+        m.speedMul = 0; m.tx = big.x; m.ty = big.y; m.ejectNoMin = true; m.ejectHeld = true;
+        if (m.lastEject !== m.lastCircleEject) { m.lastCircleEject = m.lastEject; m.circleAngle += MINION_CIRCLE_STEP_DEG * Math.PI / 180; }
+        m.ejectAim = { x: big.x + Math.cos(m.circleAngle) * 100, y: big.y + Math.sin(m.circleAngle) * 100 };
+        return;
+      }
+      m.ejectNoMin = false; m.ejectAim = null; m.speedMul = 1;
+      const owner = mc.owner;
+      if (!owner || !owner.alive || !owner.cells.length) { m.ejectHeld = false; return; }
+      let oc = owner.cells[0], od = Infinity;
+      for (const c of owner.cells) { const d = dist(c, big) - c.r; if (d < od) { od = d; oc = c; } }
+      if (massOf(big.r) < EJECT_MIN_MASS) { m.ejectHeld = false; m.tx = oc.x; m.ty = oc.y; return; } // løp inn og bli spist
+      if (od - big.r <= MINION_FEED_RANGE) {
+        m.tx = oc.x; m.ty = oc.y; m.ejectHeld = true;
+        m.speedMul = od - big.r > MINION_FEED_RANGE * 0.7 ? 1 : 0;
+        return;
+      }
+      // på vei: mat nær ruta, unngå virus og celler som kan spise dem
+      m.ejectHeld = false;
+      const rl = dist(oc, big) || 1, ux = (oc.x - big.x) / rl, uy = (oc.y - big.y) / rl;
+      let target = oc, best = Infinity, ax = 0, ay = 0;
+      query(big.x, big.y, 400 + big.r, n => {
+        if (n.removed || n === big) return;
+        const dx = n.x - big.x, dy = n.y - big.y, d = Math.hypot(dx, dy) || 1;
+        if (n.type === T.FOOD || n.type === T.EJECT) {
+          if (n.type === T.EJECT && n.shooter && n.shooter.isMinion) return; // ikke stjel mat ment for meg
+          if (big.r < n.r * cfg.EAT_RATIO) return;
+          const along = dx * ux + dy * uy, lat = Math.abs(dx * uy - dy * ux);
+          if (along > 0 && lat < MINION_ROUTE_WIDTH && d < best) { best = d; target = n; }
+        } else if (n.type === T.VIRUS) {
+          if (big.r >= n.r * cfg.EAT_RATIO && d - n.r - big.r < 80) { ax -= dx / d; ay -= dy / d; }
+        } else if (n.owner !== m && n.owner !== owner && n.r >= big.r * cfg.EAT_RATIO && d - n.r - big.r < MINION_DANGER_EDGE) {
+          ax -= dx / d * 2; ay -= dy / d * 2;
+        }
+      });
+      m.tx = target.x + ax * 400; m.ty = target.y + ay * 400;
+      clampTarget(m);
+    }
+
     // ---------- tick ----------
     function step() {
       const all = [w.cells, w.food, w.viruses, w.ejected];
       for (const list of all) for (const n of list) { n.vx = n.x - n.px; n.vy = n.y - n.py; n.px = n.x; n.py = n.y; n.pr = n.r; }
       if (w.cells.length) gridBuild();
       for (const p of w.players) {
+        if (p.isMinion && p.alive && p.cells.length) { minionThink(p); continue; }
         if (!p.isBot || !p.alive || !p.cells.length) continue;
         if (w.tick >= p.nextThink) { botThink(p); p.nextThink = w.tick + randInt(BOT_REACTION[0], BOT_REACTION[1]); }
         else botTrack(p);
@@ -1010,10 +1089,13 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       for (const p of w.players) {
         if (p.alive && p.cells.length === 0) {
           p.alive = false; p.deathTick = w.tick;
+          if (p.isMinion) { p.respawnAt = w.tick + minionRespawnTicks(); p.ejectHeld = false; }
           if (p.isBot) { w.stats.botDeaths++; resetBotState(p); if (p.team) dissolve(p.team); p.allyOffer = null; p.allyReply = null; }
           if (w.onDeath) w.onDeath(p);
         } else if (p.alive) {
           p.maxMass = Math.max(p.maxMass, totalMass(p));
+        } else if (p.isMinion) {
+          if (w.minionCfg.on && w.tick >= p.respawnAt) spawnMinion(p);
         } else if (p.isBot && w.tick - p.deathTick > cfg.BOT_RESPAWN_TICKS) {
           spawnPlayer(p);
         }
@@ -1026,12 +1108,12 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     }
     function totalMass(p) { let m = 0; for (const c of p.cells) m += massOf(c.r); return m; }
     function updateLeaderboard() {
-      w.leaderboard = w.players.filter(p => p.alive)
+      w.leaderboard = w.players.filter(p => p.alive && !p.isMinion)
         .map(p => ({ p, mass: totalMass(p) })).sort((a, b) => b.mass - a.mass).slice(0, 10);
     }
 
     return Object.assign(w, {
-      step, populate, addPlayer, spawnPlayer, addCell, totalMass, updateLeaderboard, speedOf, query,
+      step, populate, addPlayer, setMinions, spawnPlayer, addCell, totalMass, updateLeaderboard, speedOf, query,
       splitCells, ejectMass, setBoost, makeNode, FOOD_COLORS
     });
   }
@@ -1058,6 +1140,12 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     font-weight: 800; font-size: 16px; color: #fff; background: rgba(0,0,0,.4); padding: 6px 12px; border-radius: 10px;
     pointer-events: none; }
   #hud-mass:empty { display: none; }
+  #minion-bar { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(48px + env(safe-area-inset-top));
+    display: flex; gap: 6px; z-index: 5; }
+  #minion-bar.hidden { display: none; }
+  #minion-bar button, #minion-bar select { background: rgba(0,0,0,.4); color: #fff; border: 0; border-radius: 8px;
+    padding: 6px 10px; font: 700 13px -apple-system, sans-serif; -webkit-appearance: none; appearance: none; }
+  #minion-bar button.on { background: rgba(0,0,0,.65); color: #8dff8d; }
   #lb { position: fixed; right: calc(10px + env(safe-area-inset-right)); top: calc(10px + env(safe-area-inset-top));
     background: rgba(0, 0, 0, .4); color: #fff; border-radius: 12px;
     padding: 8px 12px; font-size: 13px; min-width: 130px; pointer-events: none; }
@@ -1097,6 +1185,11 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
 <body>
 <canvas id="c"></canvas>
 <div id="hud-mass"></div>
+<div id="minion-bar" class="hidden">
+  <button id="m-toggle">Minions: AV</button>
+  <select id="m-mode"><option value="feed">MAT MEG</option><option value="circle">SIRKEL</option></select>
+  <select id="m-count"></select>
+</div>
 <div id="lb"><h3>TOPP 10</h3><ol id="lb-list"></ol></div>
 <div id="pad" class="hidden">
   <div class="btn" id="b-x16">16×</div>
@@ -1233,6 +1326,25 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
 
   // ---------- meny ----------
   nick.value = localStorage.getItem('blobb-nick') || '';
+  // ---------- minions ----------
+  const mBar = $('minion-bar'), mToggle = $('m-toggle'), mMode = $('m-mode'), mCount = $('m-count');
+  let minionState = { on: false, mode: 'feed', count: MINION_COUNT };
+  try { minionState = Object.assign(minionState, JSON.parse(localStorage.getItem('blobb-minions') || '{}')); }
+  catch (_) { localStorage.removeItem('blobb-minions'); }
+  if (!MINION_COUNTS.includes(minionState.count)) minionState.count = MINION_COUNT;
+  mCount.replaceChildren(...MINION_COUNTS.map(n => { const o = document.createElement('option'); o.value = n; o.textContent = `${n} stk`; return o; }));
+  function applyMinions() {
+    localStorage.setItem('blobb-minions', JSON.stringify(minionState));
+    mToggle.textContent = `Minions: ${minionState.on ? 'PÅ' : 'AV'}`;
+    mToggle.classList.toggle('on', minionState.on);
+    mMode.value = minionState.mode; mCount.value = String(minionState.count);
+    world.setMinions({ owner: me, on: minionState.on && !!me, mode: minionState.mode, count: minionState.count });
+  }
+  mBar.addEventListener('pointerdown', e => e.stopPropagation());
+  mToggle.addEventListener('click', () => { minionState.on = !minionState.on; applyMinions(); mToggle.blur(); });
+  mMode.addEventListener('change', () => { minionState.mode = mMode.value; applyMinions(); mMode.blur(); });
+  mCount.addEventListener('change', () => { minionState.count = Number(mCount.value); applyMinions(); mCount.blur(); });
+
   function play() {
     const name = nick.value.trim().slice(0, 15);
     localStorage.setItem('blobb-nick', name);
@@ -1243,6 +1355,8 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     nick.blur();
     menu.classList.add('hidden');
     if (input.mode === 'touch' || 'ontouchstart' in window) pad.classList.remove('hidden');
+    mBar.classList.remove('hidden');
+    applyMinions();
   }
   $('play').addEventListener('click', play);
   world.onDeath = p => {
@@ -1336,6 +1450,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     return skinCache.get('f:' + k);
   }
   function skinFor(p) {
+    if (p.isMinion) return flagFor('norge');
     if (p === me && mySkin) return mySkin;
     const flag = flagFor(p.baseName || p.name);
     if (flag) return flag;
