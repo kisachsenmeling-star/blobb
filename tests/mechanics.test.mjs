@@ -9,7 +9,7 @@ const src = html.match(/<script id="engine">([\s\S]*?)<\/script>/)[1];
 const sandbox = { Math, Object, Array, String, Number, console };
 sandbox.globalThis = sandbox;
 vm.runInNewContext(src, sandbox);
-const { createWorld, CFG, T, massOf } = sandbox.BlobbEngine;
+const { createWorld, CFG, T, massOf, viewScale } = sandbox.BlobbEngine;
 
 function seeded(seed = 1) { return () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646; }
 const EMPTY = { FOOD_COUNT: 0, VIRUS_COUNT: 0, BOT_COUNT: 0 };
@@ -482,4 +482,14 @@ test('16-split ved 5000 masse: sekunder fra split til én celle', () => {
   console.log(`  5000 masse: timer ${((p.mergeAt - t0) * 0.04).toFixed(2)} s, én celle etter ${sec.toFixed(2)} s`);
   assert.equal(p.cells.length, 1);
   assert.ok(sec < 35);
+});
+
+test('kamera: synlig bredde (1920x1080) før og etter ny zoomformel', () => {
+  const old = sumR => Math.max(Math.pow(Math.min(64 / sumR, 1), 0.4), 0.15);
+  const rows = [100, 1000, 5000, 15000].map(m => {
+    const r = Math.sqrt(m * 100);
+    return `${m}: ${Math.round(1920 / old(r))} -> ${Math.round(1920 / viewScale(r))}`;
+  });
+  console.log(`  synlig bredde i verdensenheter (masse: før -> etter): ${rows.join(' | ')}`);
+  near(viewScale(Math.sqrt(15000 * 100)), Math.max(Math.pow(64 / Math.sqrt(1500000), 0.5), 0.06));
 });

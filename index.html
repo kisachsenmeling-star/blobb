@@ -21,6 +21,9 @@ const EJECT_MIN_MASS = 40;       // minste cellemasse for å skyte ut (cellen g�
 const VIRUS_FEED_SHOTS = 7;      // antall pellets et virus må spise før det skyter et nytt virus
 const SAFE_SPAWN_DIST = 1500;    // spawn minst så langt fra celler større enn deg
 const SAFE_SPAWN_TRIES = 30;     // antall tilfeldige forsøk; ellers velges den tryggeste
+const CAM_EXP = 0.5;             // automatisk zoom: scale = max(pow(min(64 / sum(radius), 1), CAM_EXP), CAM_MIN_SCALE)
+const CAM_MIN_SCALE = 0.06;
+const ZOOM_FACTOR_RANGE = [0.4, 1.5];  // manuell zoom (scroll / knip) ganges med den automatiske
 const MINION_COUNT = 10;                        // standard antall minions (valg: 5, 10, 20, 30)
 const MINION_COUNTS = [5, 10, 20, 30];
 const MINION_FEED_RANGE = 400;                  // innen så langt fra min nærmeste celle begynner de å mate
@@ -497,7 +500,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     function botView(p) {
       let sumR = 0;
       for (const c of p.cells) sumR += c.r;
-      const scale = Math.max(Math.pow(Math.min(64 / sumR, 1), 0.4), 0.15);
+      const scale = viewScale(sumR);
       const zoom = Math.max(BOT_VIEW.W / 1920, BOT_VIEW.H / 1080) * scale;
       return { hw: BOT_VIEW.W / 2 / zoom, hh: BOT_VIEW.H / 2 / zoom };
     }
@@ -1126,7 +1129,8 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     });
   }
 
-  root.BlobbEngine = { createWorld, CFG, T, massOf };
+  function viewScale(sumR) { return Math.max(Math.pow(Math.min(64 / sumR, 1), CAM_EXP), CAM_MIN_SCALE); }
+  root.BlobbEngine = { createWorld, CFG, T, massOf, viewScale };
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
@@ -1144,12 +1148,15 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
   #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  #hud-mass { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top));
-    font-weight: 800; font-size: 16px; color: #fff; background: rgba(0,0,0,.4); padding: 6px 12px; border-radius: 10px;
+  #hud-left { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top));
+    display: flex; flex-direction: column; align-items: flex-start; gap: 6px; z-index: 5; }
+  #hud-merge { font-weight: 700; font-size: 14px; color: #fff; background: rgba(0,0,0,.4); padding: 4px 10px; border-radius: 8px;
+    pointer-events: none; }
+  #hud-merge:empty { display: none; }
+  #hud-mass { font-weight: 800; font-size: 16px; color: #fff; background: rgba(0,0,0,.4); padding: 6px 12px; border-radius: 10px;
     pointer-events: none; }
   #hud-mass:empty { display: none; }
-  #minion-bar { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(48px + env(safe-area-inset-top));
-    display: flex; gap: 6px; z-index: 5; }
+  #minion-bar { display: flex; gap: 6px; }
   #minion-bar.hidden { display: none; }
   #minion-bar button, #minion-bar select { background: rgba(0,0,0,.4); color: #fff; border: 0; border-radius: 8px;
     padding: 6px 10px; font: 700 13px -apple-system, sans-serif; -webkit-appearance: none; appearance: none; }
@@ -1192,11 +1199,14 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="hud-left">
 <div id="hud-mass"></div>
+<div id="hud-merge"></div>
 <div id="minion-bar" class="hidden">
   <button id="m-toggle">Minions: AV</button>
   <select id="m-mode"><option value="feed">MAT MEG</option><option value="circle">SIRKEL</option></select>
   <select id="m-count"></select>
+</div>
 </div>
 <div id="lb"><h3>TOPP 10</h3><ol id="lb-list"></ol></div>
 <div id="pad" class="hidden">
@@ -1225,7 +1235,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
 <script>
 (function () {
   'use strict';
-  const { createWorld, CFG, T, massOf } = window.BlobbEngine;
+  const { createWorld, CFG, T, massOf, viewScale } = window.BlobbEngine;
   const world = createWorld();
   world.populate();
 
@@ -1262,7 +1272,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     return { x: x / n, y: y / n, sumR: sr };
   }
   function targetZoom(sumR) {
-    const scale = Math.max(Math.pow(Math.min(64 / sumR, 1), 0.4), 0.15);
+    const scale = viewScale(sumR) * zoomFactor;
     return Math.max(W / 1920, H / 1080) * scale;
   }
   function applyInput() {
@@ -1288,18 +1298,36 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     me.ty = c.y + input.lastDy * reach * k;
   }
 
+  // ---------- manuell zoom: scroll (Mac) og knip (mobil) ----------
+  let zoomFactor = Number(localStorage.getItem('blobb-zoom')) || 1;
+  const clampZoom = f => Math.min(ZOOM_FACTOR_RANGE[1], Math.max(ZOOM_FACTOR_RANGE[0], f));
+  zoomFactor = clampZoom(zoomFactor);
+  const setZoomFactor = f => { zoomFactor = clampZoom(f); localStorage.setItem('blobb-zoom', zoomFactor.toFixed(3)); };
+  canvas.addEventListener('wheel', e => { e.preventDefault(); setZoomFactor(zoomFactor * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+  const touches = new Map();
+  let pinch = null;
+  const touchDist = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+
   canvas.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse') { input.mode = 'mouse'; input.mx = e.clientX; input.my = e.clientY; return; }
     e.preventDefault();
     input.mode = 'touch';
-    if (!input.joy) input.joy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) { input.joy = null; pinch = { d0: touchDist(), f0: zoomFactor }; return; }
+    if (!input.joy && !pinch) input.joy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
   });
   window.addEventListener('pointermove', e => {
     if (e.pointerType === 'mouse') { input.mode = 'mouse'; input.mx = e.clientX; input.my = e.clientY; return; }
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touches.size >= 2) { setZoomFactor(pinch.f0 * touchDist() / pinch.d0); return; }
     const j = input.joy;
     if (j && j.id === e.pointerId) { j.x = e.clientX; j.y = e.clientY; }
   });
-  const endJoy = e => { if (input.joy && input.joy.id === e.pointerId) input.joy = null; };
+  const endJoy = e => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
+    if (input.joy && input.joy.id === e.pointerId) input.joy = null;
+  };
   window.addEventListener('pointerup', endJoy);
   window.addEventListener('pointercancel', endJoy);
   document.addEventListener('gesturestart', e => e.preventDefault());
@@ -1377,13 +1405,14 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
   };
 
   // ---------- HUD ----------
-  const lbList = $('lb-list'), massEl = $('hud-mass');
+  const lbList = $('lb-list'), massEl = $('hud-mass'), mergeEl = $('hud-merge');
   let hudTimer = 0;
   function updateHud() {
     if (me && me.alive) {
-      const parts = me.cells.map(c => Math.floor(massOf(c.r))).sort((a, b) => b - a);
-      massEl.textContent = `Masse ${Math.floor(world.totalMass(me))}` + (parts.length > 1 ? ` (${parts.length} celler: ${parts.join(' · ')})` : '');
-    } else massEl.textContent = '';
+      massEl.textContent = `Masse ${Math.floor(world.totalMass(me))}`;
+      const left = (me.mergeAt - world.tick) * CFG.TICK_MS / 1000;
+      mergeEl.textContent = me.cells.length < 2 ? '' : left > 0 ? `Merge: ${left.toFixed(1)} s` : 'Merge: klar';
+    } else { massEl.textContent = ''; mergeEl.textContent = ''; }
     lbList.replaceChildren(...world.leaderboard.map(({ p }) => {
       const li = document.createElement('li');
       li.textContent = p.name || 'Uten navn';
@@ -1590,15 +1619,23 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       ctx.lineWidth = 1 / z; ctx.strokeStyle = 'rgba(0,0,0,0.08)'; ctx.stroke();
     }
     ctx.lineWidth = 12; ctx.strokeStyle = '#ff4f9a'; ctx.strokeRect(0, 0, S, S);
-    // mat, batchet per farge
-    const FC = world.FOOD_COLORS;
-    for (let ci = 0; ci < FC.length; ci++) {
-      ctx.beginPath();
+    // mat: hoppes over under 1 px, enkle firkanter under 3 px, ellers sirkler; batchet per farge
+    const FC = world.FOOD_COLORS, foodPx = CFG.FOOD_R * z;
+    if (foodPx >= 1) {
+      const buckets = FC.map(() => []);
       for (const n of world.food) {
-        if (n.colorIdx !== ci || n.x < vx0 - 20 || n.x > vx1 + 20 || n.y < vy0 - 20 || n.y > vy1 + 20) continue;
-        ctx.moveTo(n.x + n.r, n.y); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+        if (n.x < vx0 - 20 || n.x > vx1 + 20 || n.y < vy0 - 20 || n.y > vy1 + 20) continue;
+        buckets[n.colorIdx].push(n);
       }
-      ctx.fillStyle = FC[ci]; ctx.fill();
+      for (let ci = 0; ci < FC.length; ci++) {
+        const list = buckets[ci];
+        if (!list.length) continue;
+        ctx.fillStyle = FC[ci];
+        if (foodPx < 3) { for (const n of list) ctx.fillRect(n.x - n.r, n.y - n.r, n.r * 2, n.r * 2); continue; }
+        ctx.beginPath();
+        for (const n of list) { ctx.moveTo(n.x + n.r, n.y); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2); }
+        ctx.fill();
+      }
     }
     const vis = [];
     const collect = list => {
@@ -1639,7 +1676,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     if (acc >= CFG.TICK_MS) acc = 0;
     render(acc / CFG.TICK_MS, dt);
     hudTimer += dt;
-    if (hudTimer > 250) { hudTimer = 0; updateHud(); }
+    if (hudTimer > 100) { hudTimer = 0; updateHud(); }
     requestAnimationFrame(frame);
   }
   document.addEventListener('visibilitychange', () => { last = performance.now(); acc = 0; });
