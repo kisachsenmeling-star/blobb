@@ -306,3 +306,17 @@ test('masse bevart: 2000 masse delt i 4 skyter 60 pellets i hjørnet og spiser a
   assert.equal(w.ejected.length, 0);
   assert.ok(Math.abs(after - before) < 1);
 });
+
+test('bot-kamp: 3 minutter uten spiller gir split-drap, virus skutt mot noen, team og døde boter', () => {
+  const w = createWorld({ rng: seeded(2026) });
+  w.populate();
+  const kinds = w.players.reduce((a, p) => (a[p.kind] = (a[p.kind] || 0) + 1, a), {});
+  for (let i = 0; i < 25 * 180; i++) w.step();
+  const st = w.stats;
+  console.log(`  personligheter ${JSON.stringify(kinds)}`);
+  console.log(`  ${JSON.stringify(st)}`);
+  assert.ok(st.splitKills > 0, 'split-drap');
+  assert.ok(st.virusShotsAimed > 0, 'virus skutt mot noen');
+  assert.ok(st.teamsFormed > 0, 'team dannet');
+  assert.ok(st.botDeaths > 0, 'døde boter');
+});
