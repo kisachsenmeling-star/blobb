@@ -8,8 +8,9 @@ const EAT_MASS_RATIO = 1.25;     // spising: byttets masse * 1.25 <= din celles 
 const EAT_DEPTH_DIV = 3;         // ... og avstand mellom sentre < din radius - byttets radius / 3
 const START_MASS = 32;           // startmasse (radius 56.57)
 const MIN_MASS = 10;             // minstemasse ved decay
-const MERGE_BASE_S = 12;         // merge-tid i sekunder: 12 s ...
-const MERGE_MASS_PCT = 0.01;     // ... + 1 % av cellens masse (i sekunder)
+const MERGE_BASE = 12;           // felles merge-timer i sekunder: 12 s ...
+const MERGE_PER_MASS = 0.01;     // ... + 1 % av spillerens TOTALE masse (i sekunder); settes ved hver splitt
+const MERGE_PULL = 1.0;          // når timeren er ute trekkes cellene mot felles massesentrum (x cellens fart)
 const EJECT_MASS = 30;           // masse per eject: cellen mister nøyaktig dette, og pelleten er nøyaktig dette
 const EJECT_MIN_MASS = 40;       // minste cellemasse for å skyte ut (cellen går aldri under 10)
 const VIRUS_FEED_SHOTS = 7;      // antall pellets et virus må spise før det skyter et nytt virus
@@ -18,35 +19,86 @@ const SAFE_SPAWN_TRIES = 30;     // antall tilfeldige forsøk; ellers velges den
 const BOT_VIEW = { W: 1920, H: 1080 };          // boten ser det en spiller ser på denne skjermen
 const BOT_REACTION = [6, 12];                   // ny beslutning hvert 6.–12. tick (240–480 ms)
 const BOT_PERSONALITY = { farmer: 0.40, normal: 0.40, aggressive: 0.20 }; // andel per personlighet
+// faser
+const BOT_FARM_UNTIL = 150;                     // tidlig fase: bare mat, ingen split før denne massen
+const BOT_VIRUS_HIDE_MAX = 130;                 // under dette kan boten gjemme seg under virus
+const BOT_MID_MAX = 1000;                       // midtfase 150–1000, stor fase over
+const BOT_MAX_CELLS_MID = 2;                    // maks celler i midtfasen
+// parasitt og farming
+const BOT_PARASITE_MAX = 150;                   // små boter under dette kan parasittere kjemper
+const BOT_PARASITE_GIANT_RATIO = 5;             // kjempe = minst 5x egen masse
+const BOT_PARASITE_GAP = 350;                   // avstand fra kjempens kant (90° på bevegelsesretningen)
+const BOT_PARASITE_SAFE_EDGE = 250;             // nærmere enn dette regnes kjempen som trussel
+const BOT_FIGHT_DIST = 600;                     // to store celler så nær = slåss
+const BOT_FIGHT_SAFE = 500;                     // farm minst så langt fra kampen
+// jakt og split
 const BOT_PREY_MASS_RANGE = [0.10, 0.75];       // jakter celler med 10–75 % av egen masse
-const BOT_GIVE_UP = [100, 200];                 // gir opp jakt etter 100–200 tick (4–8 s)
 const BOT_SPLIT_RANGE = 700;                    // split-rekkevidde for halv celle
-const BOT_SPLITKILL_MAX_RATIO = 0.40;           // splitter mot mål under 40 % av største celle
-const BOT_DOUBLESPLIT_MAX_RATIO = 0.20;         // aggressive dobbel-splitter mot mål under 20 %
+const BOT_SPLIT_MAX_RATIO = 0.40;               // split bare mot mål under 40 % av cellen som splittes
+const BOT_SPLIT_MIN_PREY = 0.10;                // aldri split mot mål under 10 % av egen masse
+const BOT_DOUBLESPLIT_MAX_RATIO = 0.20;         // aggressive dobbel-splitter (stor fase) under 20 %
+const BOT_SPLIT_CHANCE = { farmer: 0.3, normal: 0.6, aggressive: 0.85 };
+const BOT_MULTI_PREY_BONUS = 0.3;               // flere bytter i rekkevidde => høyere split-sjanse
+const BOT_BIG_DOMINANCE = 2;                    // stor fase: split bare hvis 2x nest største i nærheten ...
+const BOT_ISOLATED_DIST = 1500;                 // ... eller målet er alene innen denne avstanden
 const BOT_SPLIT_COOLDOWN = 50;                  // tick mellom split-forsøk
+const BOT_SPLITKILL_WINDOW = 25;                // drap innen 25 tick etter splitt telles som split-drap
+const BOT_GIVE_UP = [150, 250];                 // gi opp etter 6–10 s uten fremgang (tick)
+const BOT_TOP3_CHASE_MULT = 1.6;                // topp 3 jager lenger
+const BOT_FAST_PREY_RATIO = 0.25;               // bytte under 1/4 av jegeren er raskere: gi opp hvis ingen vegg
+const BOT_WALL_NEAR = 600;                      // "nær vegg"
+const BOT_WALL_PRESS_DIST = 1500;               // presser byttet mot vegg/hjørne innen denne avstanden
+const BOT_CUTOFF_OFFSET = 1.2;                  // hvor langt (x byttets radius) avskjæringspunktet flyttes mot veggen
+const BOT_LEAD_MAX_TICKS = 15;                  // maks sikt foran byttet (tick)
+const BOT_MERGE_SOON_TICKS = 100;               // celler som kan merge innen 4 s regnes sammen som trussel
+const BOT_MERGE_NEAR = 300;                     // ... hvis de er så nær hverandre
+const BOT_FRENZY_WINDOW = 300;                  // frenzy på kjemper sprukket siste 12 s
+const BOT_FRENZY_MIN_PIECES = 4;                // ... som har minst så mange biter
+const BOT_BAIT_MAX_RATIO = 0.35;                // agn = restcelle under 35 % av hovedcellen
+const BOT_BAIT_TRIGGER = 250;                   // bytte så nær agnet => split mot det
+// flukt
 const BOT_FARMER_FLEE_EXTRA = 400;              // farmere flykter så mye tidligere
-const BOT_ESCAPE_SPLIT_DIST = 120;              // trussel nærmere enn dette (kant til kant) => splitt vekk
-const BOT_ESCAPE_SPLIT_MIN_MASS = 150;          // ... hvis boten har minst så mye masse
-const BOT_ESCAPE_EJECT_DIST = 300;              // trussel nærmere enn dette => skyt masse mot den for å bli raskere
-const BOT_HIDE_MAX_MASS = 150;                  // små boter gjemmer seg under virus
-const BOT_HIDE_SEARCH = 700;                    // hvor langt unna et gjemmested kan være
-const BOT_VIRUS_SHOOT_MIN_MASS = 300;           // masse som trengs for å mate et virus 7 ganger
+const BOT_FLEE_CLOSE = 400;                     // flukt telles som ekte når jegeren var så nær
+const BOT_ESCAPE_MIN_TICKS = 50;                // vellykket flukt: overlevd minst 2 s og jegeren borte
+const BOT_ESCAPE_SPLIT_DIST = 60;               // siste utvei: split bort når jegeren er så nær
+const BOT_ESCAPE_EJECT_DIST = 250;              // skyt masse mot jegeren for å bli raskere
+const BOT_ESCAPE_EJECT_MIN_MASS = 120;
+const BOT_ENGULF_RATIO = 1.6;                   // jeger bare litt større (under 1.6x) og omslutter: bare mot mat
+const BOT_JUKE_DIST = 150;                      // juke når jegeren er så nær
+const BOT_JUKE_CHANCE = 0.4;
+const BOT_JUKE_ANGLE = 1.2;                     // rad
+const BOT_JUKE_TICKS = 8;
+const BOT_JUKE_COOLDOWN = 60;
+const BOT_CLUMP_DIST = 200;                     // hold avstand til like store når en stor er i nærheten
+const BOT_HIDE_SEARCH = 700;                    // hvor langt unna et gjemme-virus kan være
+// virus
+const BOT_VIRUS_SHOOT_MIN_MASS = 170;           // minst så mye masse for å skyte virus
+const BOT_VIRUS_SHOOT_ENEMY_RATIO = 2;          // fienden må ha over 2x egen masse
 const BOT_VIRUS_SHOOT_REACH = 500;              // maks avstand fra cellekant til virus
 const BOT_VIRUS_SHOOT_RANGE = 900;              // maks avstand fra virus til fiende
 const BOT_VIRUS_SHOOT_ALIGN = 0.94;             // cos-vinkel: bot -> virus -> fiende på linje
-const BOT_VIRUS_SHOOT_MAX_TICKS = 36;           // maks tid på å mate viruset
-const BOT_VIRUS_SHOOT_COOLDOWN = 250;           // tick mellom virus-skyting
+const BOT_VIRUS_SHOOT_MAX_TICKS = 36;
+const BOT_VIRUS_SHOOT_SAFE_EDGE = 300;          // skyter virus selv om jegeren er nær, men ikke nærmere enn dette
+const BOT_VIRUS_SHOOT_COOLDOWN = 250;
 const BOT_VIRUS_EAT_MIN_MASS = 3000;            // over dette (eller 16 celler) spiser boten virus med vilje
-const BOT_TEAM_SHARE = 0.25;                    // andel boter i team
-const BOT_TEAM_SIZE = [2, 3];                   // lagstørrelse
-const BOT_TEAM_DURATION = [2 * 60 * 25, 5 * 60 * 25]; // team varer 2–5 minutter (tick)
-const BOT_TEAM_BREAK_RATIO = 3;                 // brytes hvis én har 3x massen til en annen
-const BOT_TEAM_JOIN_DIST = 2500;                // maks avstand for å danne team
-const BOT_TEAM_KEEP_DIST = 600;                 // teammedlemmer holder seg innen dette
-const BOT_TEAM_FEED_DIST = 700;                 // den minste mater den største innenfor dette
-const BOT_TEAM_FEED_MIN_MASS = 100;             // mater bare hvis den har mer enn dette
-const BOT_TEAM_CHECK_TICKS = 125;               // hvor ofte team dannes/brytes
-const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter splitt telles som split-drap
+const BOT_VIRUS_AVOID_EDGE = 80;                // andre store boter holder seg unna virus
+const BOT_POP_REGROUP_TICKS = 375;              // etter sprekk: beskytt og samle biter i 15 s
+// allianser
+const BOT_ALLY_MIN_MASS = 200;                  // bare over 200 masse
+const BOT_ALLY_SIZE_RATIO = 1.5;                // "samme størrelse"
+const BOT_ALLY_OFFER_DIST = 600;                // avstand for å tilby allianse
+const BOT_ALLY_OFFER_SHOTS = 3;                 // pellets i tilbudet
+const BOT_ALLY_OFFER_COOLDOWN = 750;
+const BOT_ALLY_REPLY_TICKS = 150;               // svar må komme innen 6 s
+const BOT_ALLY_ACCEPT_CHANCE = 0.7;
+const BOT_ALLY_DURATION = [2 * 60 * 25, 5 * 60 * 25];
+const BOT_ALLY_KEEP_DIST = 600;
+const BOT_ALLY_FEED_DIST = 800;
+const BOT_ALLY_FEED_MIN_MASS = 100;
+const BOT_BETRAY_CHANCE = 0.30;                 // andel allianser der en forråder
+const BOT_BETRAY_RATIO = 2;                     // forråder når den har 2x partnerens masse
+const BOT_REVENGE_TICKS = 25 * 60;              // forrådt bot jager forræderen i 60 s
+const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
 /* ========================================================= */
 /* Blobb-motor: ren simulering uten DOM. Verdier fra MultiOgar-Edited. */
 (function (root) {
@@ -60,7 +112,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
     SPLIT_MIN_R: 59.16079783, EJECT_MIN_R: Math.sqrt(EJECT_MIN_MASS * 100),
     SPEED_BASE: 2.2, SPEED_EXP: -0.45,
     SPLIT_V: 780, SPLIT_EXP: 0.0122, BOOST_DIV: 9,
-    NO_COLLIDE_AGE: 13, MERGE_BASE_S, MERGE_MASS_PCT,
+    NO_COLLIDE_AGE: 13, MERGE_BASE, MERGE_PER_MASS, MERGE_PULL,
     EAT_RATIO: Math.sqrt(EAT_MASS_RATIO), EAT_DIV: EAT_DEPTH_DIV,
     EJECT_R: Math.sqrt(EJECT_MASS * 100), EJECT_LOSS: Math.sqrt(EJECT_MASS * 100), EJECT_V: 780, EJECT_SPREAD: 0.3, EJECT_COOLDOWN: 3,
     DECAY_RATE: 0.002, DECAY_EVERY: 25, BOT_RESPAWN_TICKS: 75
@@ -90,8 +142,9 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
     const w = {
       cfg, T, tick: 0, players: [], cells: [], food: [], viruses: [], ejected: [],
       leaderboard: [], onDeath: null, rng, teams: [],
-      stats: { splitKills: 0, virusShots: 0, virusShotsAimed: 0, shotVirusPops: 0, teamsFormed: 0, botDeaths: 0,
-        escapeSplits: 0, escapeEjects: 0, hides: 0, teamFeeds: 0, virusEatenByBots: 0 }
+      stats: { splitKills: 0, virusShots: 0, virusShotsAimed: 0, shotVirusPops: 0, frenzies: 0, alliances: 0, betrayals: 0,
+        escapes: 0, botDeaths: 0, escapeSplits: 0, escapeEjects: 0, jukes: 0, hides: 0, parasites: 0, baits: 0,
+        merges: 0, allyFeeds: 0, allyOffers: 0, popFeeds: 0, virusEatenByBots: 0 }
     };
 
     const age = c => w.tick - c.born;
@@ -154,12 +207,45 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
       checkBorder(n);
     }
     function speedOf(r) { return cfg.SPEED_BASE * Math.pow(r, cfg.SPEED_EXP) * 40; }
-    function movePlayer(c, p) {
+    function movePlayer(c, p, com) {
       const dx = p.tx - c.x, dy = p.ty - c.y, d = Math.hypot(dx, dy);
       const s = Math.min(d, speedOf(c.r) * p.speedMul);
       if (d > 0 && s > 0) { c.x += dx / d * s; c.y += dy / d * s; }
-      const base = (cfg.MERGE_BASE_S + cfg.MERGE_MASS_PCT * massOf(c.r)) * 25;
-      c.canRemerge = age(c) >= base;
+      c.canRemerge = w.tick >= p.mergeAt;
+      if (c.canRemerge && com) { // trekk mot felles massesentrum
+        const mx = com.x - c.x, my = com.y - c.y, md = Math.hypot(mx, my);
+        const ms = Math.min(md, speedOf(c.r) * cfg.MERGE_PULL);
+        if (md > 0) { c.x += mx / md * ms; c.y += my / md * ms; }
+      }
+    }
+    function massCenter(p) {
+      let x = 0, y = 0, m = 0;
+      for (const c of p.cells) { const cm = c.r * c.r; x += c.x * cm; y += c.y * cm; m += cm; }
+      return { x: x / m, y: y / m };
+    }
+    // Felles timer: hver splitt (manuell, virus, auto) starter den på nytt for alle cellene
+    function resetMergeTimer(p) {
+      p.mergeAt = w.tick + Math.ceil((cfg.MERGE_BASE + cfg.MERGE_PER_MASS * totalMass(p)) * 25);
+    }
+    // Klynge-merge: celler som rører hverandre (direkte eller i kjede) slås sammen i samme tick
+    function clusterMerge(p) {
+      const cs = p.cells.slice(), n = cs.length;
+      if (n < 2) return;
+      const parent = cs.map((_, i) => i);
+      const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        if (Math.hypot(cs[i].x - cs[j].x, cs[i].y - cs[j].y) < cs[i].r + cs[j].r) parent[find(i)] = find(j);
+      }
+      const groups = new Map();
+      cs.forEach((c, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(c); });
+      for (const g of groups.values()) {
+        if (g.length < 2) continue;
+        let big = g[0], m = 0, x = 0, y = 0;
+        for (const c of g) { if (c.r > big.r) big = c; const cm = c.r * c.r; m += cm; x += c.x * cm; y += c.y * cm; }
+        big.x = x / m; big.y = y / m; big.r = Math.sqrt(m);
+        for (const c of g) if (c !== big) removeNode(c);
+        w.stats.merges++;
+      }
     }
     function splitPlayerCell(p, parent, angle, mass) {
       const size = Math.sqrt(mass * 100);
@@ -172,14 +258,16 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
     }
     function splitCells(p) {
       const list = p.cells.slice();
+      let split = false;
       for (const c of list) {
         let dx = p.tx - c.x, dy = p.ty - c.y;
         if (dx * dx + dy * dy < 1) { dx = 1; dy = 0; }
         if (c.r < cfg.SPLIT_MIN_R) continue;
         if (p.cells.length >= cfg.MAX_CELLS) continue;
         const nc = splitPlayerCell(p, c, Math.atan2(dy, dx), massOf(c.r) * 0.5);
-        if (nc) nc.splitAt = w.tick;
+        if (nc) { nc.splitAt = w.tick; split = true; }
       }
+      if (split) resetMergeTimer(p);
     }
     function ejectMass(p) {
       if (p.lastEject !== null && w.tick - p.lastEject < cfg.EJECT_COOLDOWN) return;
@@ -202,7 +290,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
     function autoSplit(c, p) {
       if (c.removed || c.r < cfg.MAX_R) return;
       if (p.cells.length >= cfg.MAX_CELLS) c.r = cfg.MAX_R;
-      else splitPlayerCell(p, c, rng() * 2 * Math.PI, massOf(c.r) * 0.5);
+      else if (splitPlayerCell(p, c, rng() * 2 * Math.PI, massOf(c.r) * 0.5)) resetMergeTimer(p);
     }
     function decay(c) {
       if (c.r <= cfg.MIN_R) return;
@@ -217,6 +305,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
     // Virus pop: direkte port av Virus.onEaten i MultiOgar-Edited
     function popPlayer(cell) {
       const p = cell.owner;
+      p.poppedAt = w.tick;
       let cellsLeft = cfg.MAX_CELLS - p.cells.length;
       if (cellsLeft <= 0) return;
       const splitMin = cfg.POP_MAX_R * cfg.POP_MAX_R / 100;
@@ -241,6 +330,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
         }
       }
       for (const m of splits) splitPlayerCell(p, cell, 2 * Math.PI * rng(), m);
+      if (splits.length) resetMergeTimer(p);
     }
     // Virus teller pellets (uavhengig av pellet-masse); radius vises voksende mot VIRUS_MAX_R
     function feedVirus(v, pellet) {
@@ -267,8 +357,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
       const d = Math.hypot(small.x - big.x, small.y - big.y);
       if (d >= big.r - small.r / cfg.EAT_DIV) return;
       if (small.owner && small.owner === big.owner) {
-        if (age(small) < cfg.NO_COLLIDE_AGE || age(big) < cfg.NO_COLLIDE_AGE) return;
-        if (!small.canRemerge || !big.canRemerge) return;
+        return; // egne celler slås sammen av clusterMerge
       } else if (small.owner && big.owner && small.owner.team && small.owner.team === big.owner.team) {
         resolveRigid(big, small); return; // teammedlemmer spiser ikke hverandre
       } else if (big.r < small.r * cfg.EAT_RATIO || !canEat(big, small)) return;
@@ -279,6 +368,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
         if (big.owner.isBot) w.stats.virusEatenByBots++;
       }
       removeNode(small);
+      if (small.type === T.EJECT && small.shooter && big.type === T.PLAYER) onPelletEaten(big.owner, small.shooter);
       if (big.type === T.VIRUS) { feedVirus(big, small); return; }
       big.r = Math.sqrt(big.r * big.r + small.r * small.r); // eksakt massesum, ingen avrunding
       if (small.type === T.VIRUS && big.type === T.PLAYER) popPlayer(big);
@@ -332,11 +422,14 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
       w.viruses.push(makeNode(T.VIRUS, pos.x, pos.y, cfg.VIRUS_R));
     }
     function addPlayer(name, isBot) {
-      const p = { id: nextId++, name: String(name || '').slice(0, 15), isBot: !!isBot, color: hsl(), cells: [],
+      const p = { id: nextId++, name: String(name || '').slice(0, 15), baseName: isBot ? String(name || '') : null, isBot: !!isBot, color: hsl(), cells: [],
         tx: S / 2, ty: S / 2, speedMul: 1, splitQueue: 0, ejectHeld: false, ejectOnce: false, lastEject: null,
         alive: false, deathTick: 0, maxMass: 0, nextSplit: 0, wander: null,
         kind: 'normal', nextThink: 0, prey: null, chaseUntil: 0, giveUpId: 0, giveUpUntil: 0,
-        mode: 'idle', modeStart: 0, modeUntil: 0, ejectAim: null, shootVirus: null, nextVirusShot: 0, lastVirusShotTick: -1, team: null };
+        mode: 'idle', modeStart: 0, modeUntil: 0, ejectAim: null, shootVirus: null, nextVirusShot: 0, lastVirusShotTick: -1, team: null,
+        nextAllyOffer: 0, allyOffer: null, allyReply: null, nextJuke: 0, jukeUntil: 0, jukeDir: null, poppedAt: -1e9,
+        fleeStart: null, fleeClose: false, fleeDir: null, chaseBest: 0, frenzyKey: '', betrayTarget: null, betrayUntil: 0,
+        revengeTarget: null, revengeUntil: 0 };
       w.players.push(p);
       return p;
     }
@@ -347,7 +440,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
       p.color = hsl();
       addCell(p, pos.x, pos.y, rr);
       p.tx = pos.x; p.ty = pos.y; p.alive = true; p.maxMass = massOf(rr);
-      p.splitQueue = 0; p.lastEject = null;
+      p.splitQueue = 0; p.lastEject = null; p.mergeAt = 0;
       return p;
     }
     function populate() {
@@ -363,8 +456,11 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
     }
 
     // ---------- bot AI ----------
+    // ================= BOT-AI: erfarne spillere, alle mot alle =================
     function randInt(a, b) { return a + Math.floor(rng() * (b - a + 1)); }
     const sameTeam = (a, b) => !!(a.team && a.team === b.team);
+    const EAT_MASS = cfg.EAT_RATIO * cfg.EAT_RATIO;
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     function centerOf(p) {
       let x = 0, y = 0;
       for (const c of p.cells) { x += c.x; y += c.y; }
@@ -375,6 +471,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
     }
     function resetBotState(p) {
       p.mode = 'idle'; p.ejectHeld = false; p.ejectAim = null; p.speedMul = 1; p.shootVirus = null; p.prey = null;
+      p.fleeStart = null; p.fleeClose = false; p.fleeDir = null;
     }
     // Synsfelt som kameraet til en spiller med samme celler på en 1920x1080-skjerm
     function botView(p) {
@@ -384,135 +481,32 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
       const zoom = Math.max(BOT_VIEW.W / 1920, BOT_VIEW.H / 1080) * scale;
       return { hw: BOT_VIEW.W / 2 / zoom, hh: BOT_VIEW.H / 2 / zoom };
     }
-    // Mellom beslutninger: følg byttet, eller fullfør virus-skytingen
-    function botTrack(p) {
-      if (p.mode === 'virusShoot') {
-        const v = p.shootVirus;
-        if (w.tick >= p.modeUntil || !v || v.removed || p.lastVirusShotTick >= p.modeStart) resetBotState(p);
-        return;
-      }
-      if (!p.prey) return;
-      if (p.prey.removed) { p.prey = null; return; }
-      p.tx = p.prey.x; p.ty = p.prey.y;
+    function wallInfo(x, y) { // avstand og retning mot nærmeste vegg
+      const dl = x, dr = S - x, dt = y, db = S - y, m = Math.min(dl, dr, dt, db);
+      if (m === dl) return { dist: m, nx: -1, ny: 0 };
+      if (m === dr) return { dist: m, nx: 1, ny: 0 };
+      if (m === dt) return { dist: m, nx: 0, ny: -1 };
+      return { dist: m, nx: 0, ny: 1 };
     }
-    function teamLeader(p) {
+    function mergeSoon(c) {
+      return w.tick >= c.owner.mergeAt - BOT_MERGE_SOON_TICKS;
+    }
+    // Trussel = summen av cellene hvis eieren snart kan merge dem
+    function threatMass(n) {
+      let m = massOf(n.r);
+      if (n.owner.cells.length < 2 || !mergeSoon(n)) return m;
+      for (const c of n.owner.cells) {
+        if (c !== n && mergeSoon(c) && dist(c, n) < n.r + c.r + BOT_MERGE_NEAR) m += massOf(c.r);
+      }
+      return m;
+    }
+    function isTop3(p) { return w.leaderboard.slice(0, 3).some(e => e.p === p); }
+    function allyOf(p) {
       if (!p.team) return null;
-      let best = null, bm = -1;
-      for (const m of p.team.members) {
-        if (m.team !== p.team || !m.alive || !m.cells.length) continue;
-        const tm = totalMass(m);
-        if (tm > bm) { bm = tm; best = m; }
-      }
-      return best;
+      const q = p.team.members.find(m => m !== p);
+      return q && q.alive && q.cells.length && q.team === p.team ? q : null;
     }
-    function botScan(p, big, cx, cy, tm) {
-      const { hw, hh } = botView(p);
-      const farmer = p.kind === 'farmer';
-      const bigMass = massOf(big.r);
-      const eatsViruses = p.cells.length >= cfg.MAX_CELLS || tm > BOT_VIRUS_EAT_MIN_MASS;
-      const r = { fx: 0, fy: 0, danger: 0, threat: null, threatEdge: Infinity, prey: null, preyScore: 0,
-        food: null, foodScore: 0, viruses: [], enemies: [] };
-      query(cx, cy, Math.max(hw, hh) + 300, n => {
-        if (n.removed) return;
-        const dx = n.x - cx, dy = n.y - cy;
-        if (Math.abs(dx) > hw + n.r || Math.abs(dy) > hh + n.r) return; // utenfor skjermen
-        const d = Math.hypot(dx, dy) || 1;
-        if (n.type === T.PLAYER) {
-          if (n.owner === p || sameTeam(p, n.owner)) return;
-          if (n.r >= cfg.VIRUS_R * cfg.EAT_RATIO * 1.2 && n.owner.cells.length < cfg.MAX_CELLS) r.enemies.push(n);
-          if (n.r >= big.r * cfg.EAT_RATIO) {
-            const canSplitKill = bigMass < massOf(n.r) * BOT_SPLITKILL_MAX_RATIO && n.owner.cells.length < cfg.MAX_CELLS;
-            const reach = n.r + big.r + (canSplitKill ? BOT_SPLIT_RANGE : 200) + (farmer ? BOT_FARMER_FLEE_EXTRA : 0);
-            if (d < reach) {
-              const wgt = 2 * (reach - d) / reach;
-              r.fx -= dx / d * wgt; r.fy -= dy / d * wgt; r.danger = Math.max(r.danger, wgt);
-              const edge = Math.hypot(n.x - big.x, n.y - big.y) - n.r - big.r;
-              if (edge < r.threatEdge) { r.threatEdge = edge; r.threat = n; }
-            }
-          } else if (!farmer && big.r >= n.r * cfg.EAT_RATIO) {
-            if (n.id === p.giveUpId && w.tick < p.giveUpUntil) return;
-            const pm = massOf(n.r), ratio = pm / tm;
-            const onTop = Math.hypot(n.x - big.x, n.y - big.y) < big.r + n.r;
-            if (!onTop && (ratio < BOT_PREY_MASS_RANGE[0] || ratio > BOT_PREY_MASS_RANGE[1])) return;
-            const sc = pm / (d + 50) * 300;
-            if (sc > r.preyScore) { r.preyScore = sc; r.prey = n; }
-          }
-        } else if (n.type === T.VIRUS) {
-          r.viruses.push(n);
-          if (big.r < n.r * cfg.EAT_RATIO) return;
-          if (eatsViruses) {
-            const sc = massOf(n.r) / (d + 30) * 3;
-            if (sc > r.foodScore) { r.foodScore = sc; r.food = n; }
-          } else if (d - big.r - n.r < 60) {
-            r.fx -= dx / d * 0.8; r.fy -= dy / d * 0.8; r.danger = Math.max(r.danger, 0.3);
-          }
-        } else if (big.r >= n.r * cfg.EAT_RATIO) {
-          const sc = n.r * n.r / (d + 30) * (farmer ? 1.5 : 1);
-          if (sc > r.foodScore) { r.foodScore = sc; r.food = n; }
-        }
-      });
-      return r;
-    }
-    function botFlee(p, sc, big, cx, cy, tm) {
-      const th = sc.threat;
-      p.prey = null; p.mode = 'flee';
-      if (tm < BOT_HIDE_MAX_MASS && big.r < cfg.VIRUS_R * cfg.EAT_RATIO) {
-        let hide = null, hd = Infinity;
-        for (const v of sc.viruses) {
-          const dv = Math.hypot(v.x - cx, v.y - cy);
-          if (dv < BOT_HIDE_SEARCH && dv < Math.hypot(v.x - th.x, v.y - th.y) && dv < hd) { hd = dv; hide = v; }
-        }
-        if (hide) {
-          const l = Math.hypot(hide.x - th.x, hide.y - th.y) || 1;
-          p.mode = 'hide'; w.stats.hides++;
-          p.tx = hide.x + (hide.x - th.x) / l * hide.r * 0.3; p.ty = hide.y + (hide.y - th.y) / l * hide.r * 0.3;
-          return;
-        }
-      }
-      const l = Math.hypot(sc.fx, sc.fy) || 1;
-      p.tx = cx + sc.fx / l * 900; p.ty = cy + sc.fy / l * 900;
-      if (sc.threatEdge < BOT_ESCAPE_SPLIT_DIST && tm >= BOT_ESCAPE_SPLIT_MIN_MASS && big.r >= cfg.SPLIT_MIN_R &&
-          p.cells.length < 4 && w.tick >= p.nextSplit) {
-        p.splitQueue++; p.nextSplit = w.tick + BOT_SPLIT_COOLDOWN; w.stats.escapeSplits++;
-      } else if (sc.threatEdge < BOT_ESCAPE_EJECT_DIST && big.r >= cfg.EJECT_MIN_R) {
-        p.ejectAim = { x: th.x, y: th.y }; p.ejectOnce = true; w.stats.escapeEjects++;
-      }
-    }
-    function botTryVirusShot(p, sc, big, tm) {
-      if (p.kind === 'farmer' || w.tick < p.nextVirusShot || tm < BOT_VIRUS_SHOOT_MIN_MASS ||
-          big.r < cfg.EJECT_MIN_R || p.cells.length > 2) return false;
-      for (const v of sc.viruses) {
-        const vx = v.x - big.x, vy = v.y - big.y, dv = Math.hypot(vx, vy);
-        if (dv < big.r + v.r * 0.5 || dv - big.r > BOT_VIRUS_SHOOT_REACH) continue;
-        for (const e of sc.enemies) {
-          const ex = e.x - v.x, ey = e.y - v.y, de = Math.hypot(ex, ey);
-          if (de > BOT_VIRUS_SHOOT_RANGE || de < 1) continue;
-          if ((vx * ex + vy * ey) / (dv * de) < BOT_VIRUS_SHOOT_ALIGN) continue;
-          p.mode = 'virusShoot'; p.shootVirus = v; p.prey = null;
-          p.modeStart = w.tick; p.modeUntil = w.tick + BOT_VIRUS_SHOOT_MAX_TICKS;
-          p.tx = v.x; p.ty = v.y; p.ejectAim = null; p.ejectHeld = true; p.speedMul = 0;
-          p.nextVirusShot = w.tick + BOT_VIRUS_SHOOT_COOLDOWN;
-          return true;
-        }
-      }
-      return false;
-    }
-    function botHunt(p, sc, big) {
-      const prey = sc.prey, bigMass = massOf(big.r), pm = massOf(prey.r);
-      p.mode = 'hunt';
-      if (p.prey !== prey) { p.prey = prey; p.chaseUntil = w.tick + randInt(BOT_GIVE_UP[0], BOT_GIVE_UP[1]); }
-      botTrack(p);
-      const d = Math.hypot(prey.x - big.x, prey.y - big.y);
-      if (big.r < cfg.SPLIT_MIN_R || p.cells.length > 4 || d - prey.r * 0.5 > BOT_SPLIT_RANGE ||
-          w.tick < p.nextSplit || sc.danger > 0.05) return;
-      if (p.kind === 'aggressive' && pm < bigMass * BOT_DOUBLESPLIT_MAX_RATIO && p.cells.length === 1 &&
-          big.r / Math.SQRT2 >= cfg.SPLIT_MIN_R) p.splitQueue += 2;
-      else if (pm < bigMass * BOT_SPLITKILL_MAX_RATIO) p.splitQueue += 1;
-      else return;
-      p.nextSplit = w.tick + BOT_SPLIT_COOLDOWN;
-    }
-    function botThink(p) {
-      if (p.mode === 'virusShoot') return; // fullfører skytingen først
+    function botState(p) {
       const cs = p.cells;
       let big = cs[0], cx = 0, cy = 0, mx = 0, my = 0, tm = 0;
       for (const c of cs) {
@@ -520,68 +514,455 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
         const m = massOf(c.r);
         cx += c.x; cy += c.y; mx += c.x * m; my += c.y * m; tm += m;
       }
-      cx /= cs.length; cy /= cs.length; mx /= tm; my /= tm;
-      p.speedMul = 1; p.ejectAim = null;
-      if (p.prey && w.tick > p.chaseUntil) { p.giveUpId = p.prey.id; p.giveUpUntil = w.tick + 125; p.prey = null; }
-      const sc = botScan(p, big, cx, cy, tm);
-      if (sc.danger > 0.15 && sc.threat) { botFlee(p, sc, big, cx, cy, tm); return clampTarget(p); }
-      if (botTryVirusShot(p, sc, big, tm)) return;
-      const leader = teamLeader(p);
-      if (leader && leader !== p) {
-        const lc = centerOf(leader), dl = Math.hypot(lc.x - cx, lc.y - cy);
-        if (leader.mode === 'hunt' && dl < BOT_TEAM_FEED_DIST && tm > BOT_TEAM_FEED_MIN_MASS && big.r >= cfg.EJECT_MIN_R) {
-          p.mode = 'teamFeed'; p.prey = null;
-          p.tx = lc.x; p.ty = lc.y; p.ejectAim = lc; p.ejectOnce = true; w.stats.teamFeeds++;
-          return clampTarget(p);
+      return { cs, big, bigMass: massOf(big.r), cx: cx / cs.length, cy: cy / cs.length, mx: mx / tm, my: my / tm, tm };
+    }
+    // Hjelper for 'popped' (eier nylig sprukket på virus)
+    const recentlyPopped = o => w.tick - (o.poppedAt === undefined ? -1e9 : o.poppedAt) < BOT_FRENZY_WINDOW;
+
+    function botScan(p, st) {
+      const { hw, hh } = botView(p);
+      const farmer = p.kind === 'farmer';
+      const sc = { threat: null, threats: [], enemyCells: [], viruses: [], foods: [], ownerMass: new Map(),
+        giant: null, preyCount: 0, allyCandidate: null };
+      const eatsViruses = st.cs.length >= cfg.MAX_CELLS || st.tm > BOT_VIRUS_EAT_MIN_MASS;
+      query(st.cx, st.cy, Math.max(hw, hh) + 300, n => {
+        if (n.removed) return;
+        const dx = n.x - st.cx, dy = n.y - st.cy;
+        if (Math.abs(dx) > hw + n.r || Math.abs(dy) > hh + n.r) return; // utenfor skjermen
+        if (n.type === T.PLAYER) {
+          if (n.owner === p || sameTeam(p, n.owner)) return;
+          sc.enemyCells.push(n);
+          sc.ownerMass.set(n.owner, (sc.ownerMass.get(n.owner) || 0) + massOf(n.r));
+          const tmass = threatMass(n);
+          const dBig = dist(n, st.big), edge = dBig - n.r - st.big.r;
+          if (tmass >= st.bigMass * EAT_MASS) {
+            // parasitt: små boter tåler en kjempe som beveger seg på tvers (90°) og ikke er helt inntil
+            const vl = Math.hypot(n.vx || 0, n.vy || 0);
+            const cosv = vl > 0.5 ? ((st.cx - n.x) * n.vx + (st.cy - n.y) * n.vy) / (vl * (Math.hypot(st.cx - n.x, st.cy - n.y) || 1)) : 1;
+            if (st.tm < BOT_PARASITE_MAX && tmass >= st.tm * BOT_PARASITE_GIANT_RATIO && Math.abs(cosv) < 0.5 &&
+                edge > BOT_PARASITE_SAFE_EDGE) {
+              if (!sc.giant || massOf(n.r) > massOf(sc.giant.r)) sc.giant = n;
+              return;
+            }
+            const canSplitKill = st.bigMass < tmass * BOT_SPLIT_MAX_RATIO && n.owner.cells.length < cfg.MAX_CELLS;
+            const reach = n.r + st.big.r + (canSplitKill ? BOT_SPLIT_RANGE : 200) + (farmer ? BOT_FARMER_FLEE_EXTRA : 0);
+            if (Math.hypot(dx, dy) < reach) {
+              const t = { n, tmass, edge };
+              sc.threats.push(t);
+              if (!sc.threat || edge < sc.threat.edge) sc.threat = t;
+            }
+          } else if (st.big.r >= n.r * cfg.EAT_RATIO) {
+            const pm = massOf(n.r);
+            if (dBig - n.r * 0.5 < BOT_SPLIT_RANGE && pm >= st.tm * BOT_SPLIT_MIN_PREY && pm <= st.bigMass * BOT_SPLIT_MAX_RATIO) sc.preyCount++;
+          }
+          if (!sc.allyCandidate && n.owner.isBot && !n.owner.team && edge < BOT_ALLY_OFFER_DIST) {
+            const qm = totalMass(n.owner);
+            if (qm >= BOT_ALLY_MIN_MASS && qm >= st.tm / BOT_ALLY_SIZE_RATIO && qm <= st.tm * BOT_ALLY_SIZE_RATIO) sc.allyCandidate = n;
+          }
+        } else if (n.type === T.VIRUS) {
+          sc.viruses.push(n);
+          if (eatsViruses && st.big.r >= n.r * cfg.EAT_RATIO) sc.foods.push(n);
+        } else if (st.big.r >= n.r * cfg.EAT_RATIO && sc.foods.length < 400) sc.foods.push(n);
+      });
+      // nest største i nærheten (for stor fase)
+      sc.secondMass = 0;
+      for (const m of sc.ownerMass.values()) sc.secondMass = Math.max(sc.secondMass, m);
+      return sc;
+    }
+
+    // ---------- FLUKT ----------
+    function botFlee(p, sc, st) {
+      const th = sc.threat;
+      if (!th) {
+        if (p.fleeStart !== null && p.fleeStart !== undefined) {
+          if (p.fleeClose && w.tick - p.fleeStart >= BOT_ESCAPE_MIN_TICKS) w.stats.escapes++;
+          p.fleeStart = null; p.fleeClose = false; p.fleeDir = null;
         }
-        if (dl > BOT_TEAM_KEEP_DIST && !(sc.prey && sc.preyScore > sc.foodScore * 0.5)) {
-          p.mode = 'team'; p.prey = null; p.tx = lc.x; p.ty = lc.y;
-          return clampTarget(p);
+        return false;
+      }
+      const n = th.n;
+      // 19: jegeren er bare litt større og omslutter oss: ikke split, ikke skyt, bare mot mat
+      if (th.tmass < st.bigMass * BOT_ENGULF_RATIO && th.edge < 0) {
+        const f = bestFood(p, sc, st);
+        if (f) { p.mode = 'farm'; p.tx = f.x; p.ty = f.y; return true; }
+        return false;
+      }
+      if (p.fleeStart === null || p.fleeStart === undefined) { p.fleeStart = w.tick; p.fleeClose = false; }
+      if (th.edge < BOT_FLEE_CLOSE) p.fleeClose = true;
+      p.prey = null; p.mode = 'flee';
+      // 2 + 15: små boter bruker virus som skjul/hinder mot store jegere
+      if (st.tm < BOT_VIRUS_HIDE_MAX && n.r >= cfg.VIRUS_R * cfg.EAT_RATIO) {
+        let hide = null, hd = Infinity;
+        for (const v of sc.viruses) {
+          const dv = Math.hypot(v.x - st.cx, v.y - st.cy);
+          if (dv < BOT_HIDE_SEARCH && dv < dist(v, n) && dv < hd) { hd = dv; hide = v; }
+        }
+        if (hide) {
+          const l = dist(hide, n) || 1;
+          p.mode = 'hide'; w.stats.hides++;
+          p.tx = hide.x + (hide.x - n.x) / l * hide.r * 0.6; p.ty = hide.y + (hide.y - n.y) / l * hide.r * 0.6;
+          return true;
         }
       }
-      if (sc.prey && sc.preyScore > sc.foodScore * 0.5) { botHunt(p, sc, big); return clampTarget(p); }
-      p.prey = null;
-      if (cs.length > 1) { p.mode = 'regroup'; p.tx = mx; p.ty = my; return clampTarget(p); }
-      if (sc.food) { p.mode = 'farm'; p.tx = sc.food.x; p.ty = sc.food.y; return clampTarget(p); }
-      p.mode = 'wander';
-      if (!p.wander || Math.hypot(p.wander.x - cx, p.wander.y - cy) < 100) p.wander = { x: rand(300, S - 300), y: rand(300, S - 300) };
-      p.tx = p.wander.x; p.ty = p.wander.y;
-      clampTarget(p);
+      // 14: rett linje bort, unngå vegger og hjørner
+      let dx = st.cx - n.x, dy = st.cy - n.y, l = Math.hypot(dx, dy) || 1;
+      dx /= l; dy /= l;
+      const m = BOT_WALL_NEAR;
+      if (st.cx < m) dx += (m - st.cx) / m; if (S - st.cx < m) dx -= (m - (S - st.cx)) / m;
+      if (st.cy < m) dy += (m - st.cy) / m; if (S - st.cy < m) dy -= (m - (S - st.cy)) / m;
+      // 18: ikke klump deg med like store når en stor er i nærheten
+      for (const q of sc.enemyCells) {
+        const ratio = massOf(q.r) / st.bigMass;
+        if (ratio < 0.7 || ratio > 1.4) continue;
+        const qd = dist(q, st.big), e = qd - q.r - st.big.r;
+        if (e < BOT_CLUMP_DIST) { dx += (st.big.x - q.x) / (qd || 1) * 0.4; dy += (st.big.y - q.y) / (qd || 1) * 0.4; }
+      }
+      l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+      if (p.fleeDir && p.fleeDir.x * dx + p.fleeDir.y * dy > Math.cos(Math.PI / 4)) { dx = p.fleeDir.x; dy = p.fleeDir.y; }
+      else p.fleeDir = { x: dx, y: dy };
+      // 16: juke når jegeren er nær og ikke har splittet
+      if (w.tick < p.jukeUntil && p.jukeDir) { dx = p.jukeDir.x; dy = p.jukeDir.y; }
+      else if (th.edge < BOT_JUKE_DIST && n.owner.cells.length === 1 && w.tick >= p.nextJuke && rng() < BOT_JUKE_CHANCE) {
+        const a = (rng() < 0.5 ? 1 : -1) * BOT_JUKE_ANGLE, ca = Math.cos(a), sa = Math.sin(a);
+        p.jukeDir = { x: dx * ca - dy * sa, y: dx * sa + dy * ca };
+        p.jukeUntil = w.tick + BOT_JUKE_TICKS; p.nextJuke = w.tick + BOT_JUKE_COOLDOWN; w.stats.jukes++;
+        dx = p.jukeDir.x; dy = p.jukeDir.y;
+      }
+      p.tx = st.cx + dx * 900; p.ty = st.cy + dy * 900;
+      // 17: siste utvei – split bort for å redde halvparten
+      const wi = wallInfo(st.cx, st.cy);
+      const cornered = wi.dist < st.big.r * 1.5 + 100;
+      const splitKillable = st.bigMass < th.tmass * BOT_SPLIT_MAX_RATIO && n.owner.cells.length < cfg.MAX_CELLS;
+      if (th.edge < BOT_ESCAPE_SPLIT_DIST && (splitKillable || cornered) && st.big.r >= cfg.SPLIT_MIN_R &&
+          st.cs.length < cfg.MAX_CELLS && w.tick >= p.nextSplit) {
+        p.splitQueue++; p.nextSplit = w.tick + BOT_SPLIT_COOLDOWN; w.stats.escapeSplits++;
+      } else if (th.edge < BOT_ESCAPE_EJECT_DIST && st.big.r >= cfg.EJECT_MIN_R && st.tm > BOT_ESCAPE_EJECT_MIN_MASS) {
+        p.ejectAim = { x: n.x, y: n.y }; p.ejectOnce = true; w.stats.escapeEjects++;
+      }
+      return true;
     }
-    function manageTeams() {
+
+    // ---------- ETTER VIRUS-SPREKK ----------
+    function botAfterPop(p, sc, st) {
+      if (st.cs.length <= 2 || w.tick - (p.poppedAt === undefined ? -1e9 : p.poppedAt) > BOT_POP_REGROUP_TICKS) return false;
+      const ally = allyOf(p);
+      if (ally) { // 22: mat bitene til den allierte
+        const ac = centerOf(ally);
+        if (Math.hypot(ac.x - st.cx, ac.y - st.cy) < BOT_ALLY_FEED_DIST) {
+          p.mode = 'allyFeed'; p.tx = ac.x; p.ty = ac.y; p.ejectAim = ac; p.ejectOnce = true; w.stats.allyFeeds++;
+          return true;
+        }
+      }
+      // 20: hold små biter bak den store, mat dem inn i den største
+      let sx = 0, sy = 0, k = 0;
+      for (const c of st.cs) if (c !== st.big) { sx += c.x; sy += c.y; k++; }
+      sx /= k; sy /= k;
+      let fx = st.big.x - sx, fy = st.big.y - sy;
+      const l = Math.hypot(fx, fy) || 1; fx /= l; fy /= l;
+      p.mode = 'popRegroup';
+      p.tx = st.big.x + fx * st.big.r * 0.5; p.ty = st.big.y + fy * st.big.r * 0.5;
+      const nearWall = wallInfo(st.big.x, st.big.y).dist < BOT_WALL_NEAR;
+      if (nearWall || !sc.threat) {
+        p.ejectAim = { x: st.big.x + fx * st.big.r * 2, y: st.big.y + fy * st.big.r * 2 }; p.ejectOnce = true; w.stats.popFeeds++;
+      }
+      return true;
+    }
+
+    // ---------- VIRUS-SKYTING ----------
+    function botTryVirusShot(p, sc, st) {
+      if (p.kind === 'farmer' || w.tick < p.nextVirusShot || st.tm < BOT_VIRUS_SHOOT_MIN_MASS ||
+          st.big.r < cfg.EJECT_MIN_R || st.cs.length > 2) return false;
+      for (const v of sc.viruses) {
+        const shots = VIRUS_FEED_SHOTS - (v.feed || 0);
+        if (st.bigMass < shots * EJECT_MASS + EJECT_MIN_MASS) continue; // må klare alle skuddene
+        const vx = v.x - st.big.x, vy = v.y - st.big.y, dv = Math.hypot(vx, vy);
+        if (dv < st.big.r + v.r * 0.5 || dv - st.big.r > BOT_VIRUS_SHOOT_REACH) continue;
+        for (const [owner, om] of sc.ownerMass) {
+          if (om < st.tm * BOT_VIRUS_SHOOT_ENEMY_RATIO) continue;
+          for (const e of owner.cells) {
+            if (e.r < cfg.VIRUS_R * cfg.EAT_RATIO) continue;
+            const ex = e.x - v.x, ey = e.y - v.y, de = Math.hypot(ex, ey);
+            if (de > BOT_VIRUS_SHOOT_RANGE || de < 1 || (vx * ex + vy * ey) / (dv * de) < BOT_VIRUS_SHOOT_ALIGN) continue;
+            p.mode = 'virusShoot'; p.shootVirus = v; p.prey = null;
+            p.modeStart = w.tick; p.modeUntil = w.tick + BOT_VIRUS_SHOOT_MAX_TICKS;
+            p.tx = v.x; p.ty = v.y; p.ejectAim = null; p.ejectHeld = true; p.speedMul = 0;
+            p.nextVirusShot = w.tick + BOT_VIRUS_SHOOT_COOLDOWN;
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    // ---------- AGN ----------
+    function botBait(p, sc, st) {
+      if (st.cs.length !== 2 || st.tm < BOT_FARM_UNTIL || w.tick < p.nextSplit || sc.threat) return false;
+      const small = st.cs[0] === st.big ? st.cs[1] : st.cs[0];
+      if (massOf(small.r) > st.bigMass * BOT_BAIT_MAX_RATIO || st.big.r < cfg.SPLIT_MIN_R) return false;
+      for (const n of sc.enemyCells) {
+        if (n.r < small.r * cfg.EAT_RATIO || massOf(n.r) > st.bigMass * BOT_SPLIT_MAX_RATIO) continue;
+        if (dist(n, small) - n.r - small.r > BOT_BAIT_TRIGGER) continue;
+        if (dist(n, st.big) - n.r * 0.5 > BOT_SPLIT_RANGE) continue;
+        p.mode = 'bait'; p.tx = n.x; p.ty = n.y; p.splitQueue++; p.nextSplit = w.tick + BOT_SPLIT_COOLDOWN; w.stats.baits++;
+        return true;
+      }
+      return false;
+    }
+
+    // ---------- ALLIANSER ----------
+    function botAlly(p, sc, st) {
+      const ally = allyOf(p);
+      if (ally) {
+        const ac = centerOf(ally), dl = Math.hypot(ac.x - st.cx, ac.y - st.cy), am = totalMass(ally);
+        const allyHunting = ally.mode === 'hunt' || ally.mode === 'frenzy';
+        if (allyHunting && am > st.tm && dl < BOT_ALLY_FEED_DIST && st.tm > BOT_ALLY_FEED_MIN_MASS &&
+            st.big.r >= cfg.EJECT_MIN_R && rng() < 0.5) {
+          p.mode = 'allyFeed'; p.tx = ac.x; p.ty = ac.y; p.ejectAim = ac; p.ejectOnce = true; w.stats.allyFeeds++;
+          return true;
+        }
+        if (dl > BOT_ALLY_KEEP_DIST && !allyHunting) { p.mode = 'ally'; p.tx = ac.x; p.ty = ac.y; return true; }
+        if (allyHunting && ally.prey && !ally.prey.removed) { p.mode = 'hunt'; p.prey = ally.prey; p.tx = ally.prey.x; p.ty = ally.prey.y; return true; }
+        return false;
+      }
+      if (p.team || st.tm < BOT_ALLY_MIN_MASS || st.big.r < cfg.EJECT_MIN_R) return false;
+      const reply = p.allyReply;
+      if (reply && w.tick - reply.tick < BOT_ALLY_REPLY_TICKS && reply.from.alive && !reply.from.team && reply.from.cells.length) {
+        const qc = centerOf(reply.from);
+        p.mode = 'allyOffer'; p.ejectAim = qc; p.ejectOnce = true;
+        p.allyOffer = { to: reply.from, tick: w.tick }; p.allyReply = null;
+        return true;
+      }
+      if (sc.allyCandidate && w.tick >= p.nextAllyOffer) {
+        const q = sc.allyCandidate.owner;
+        if (!p.allyOffer || p.allyOffer.to !== q || w.tick - p.allyOffer.tick > BOT_ALLY_REPLY_TICKS) p.allyOffer = { to: q, tick: w.tick, shots: 0 };
+        p.allyOffer.shots = (p.allyOffer.shots || 0) + 1;
+        if (p.allyOffer.shots >= BOT_ALLY_OFFER_SHOTS) p.nextAllyOffer = w.tick + BOT_ALLY_OFFER_COOLDOWN;
+        p.mode = 'allyOffer'; p.ejectAim = { x: sc.allyCandidate.x, y: sc.allyCandidate.y }; p.ejectOnce = true; w.stats.allyOffers++;
+        return true;
+      }
+      return false;
+    }
+    function onPelletEaten(eater, shooter) {
+      if (!eater.isBot || !shooter.isBot || eater === shooter || eater.team || shooter.team) return;
+      const offer = shooter.allyOffer;
+      if (!offer || offer.to !== eater || w.tick - offer.tick > BOT_ALLY_REPLY_TICKS) return;
+      if (eater.allyOffer && eater.allyOffer.to === shooter && w.tick - eater.allyOffer.tick < BOT_ALLY_REPLY_TICKS) formAlliance(shooter, eater);
+      else if (rng() < BOT_ALLY_ACCEPT_CHANCE) eater.allyReply = { from: shooter, tick: w.tick };
+    }
+    function formAlliance(a, b) {
+      const tag = BOT_TAGS[Math.floor(rng() * BOT_TAGS.length)];
+      const t = { id: nextId++, members: [a, b], tag, until: w.tick + randInt(BOT_ALLY_DURATION[0], BOT_ALLY_DURATION[1]),
+        willBetray: rng() < BOT_BETRAY_CHANCE };
+      for (const m of t.members) { m.team = t; m.name = `[${tag}] ${m.baseName}`; m.allyOffer = null; m.allyReply = null; m.prey = null; }
+      w.teams.push(t); w.stats.alliances++;
+    }
+    function dissolve(t) {
+      t.broken = true;
+      for (const m of t.members) if (m.team === t) { m.team = null; m.name = m.baseName; }
+    }
+    function manageAlliances() {
       for (const t of w.teams) {
         const alive = t.members.filter(m => m.alive && m.team === t && m.cells.length);
-        let broken = w.tick >= t.until || alive.length < 2;
-        if (!broken) {
-          const ms = alive.map(totalMass);
-          broken = Math.max(...ms) >= Math.min(...ms) * BOT_TEAM_BREAK_RATIO;
+        if (w.tick >= t.until || alive.length < 2) { dissolve(t); continue; }
+        const [a, b] = alive, ma = totalMass(a), mb = totalMass(b);
+        const big = ma >= mb ? a : b, small = big === a ? b : a;
+        if (t.willBetray && Math.max(ma, mb) >= Math.min(ma, mb) * BOT_BETRAY_RATIO) { // 23: forræderi
+          dissolve(t);
+          big.betrayTarget = small; big.betrayUntil = w.tick + BOT_REVENGE_TICKS;
+          small.revengeTarget = big; small.revengeUntil = w.tick + BOT_REVENGE_TICKS;
+          w.stats.betrayals++;
         }
-        if (broken) { t.broken = true; for (const m of t.members) if (m.team === t) m.team = null; }
       }
       w.teams = w.teams.filter(t => !t.broken);
-      const bots = w.players.filter(q => q.isBot && q.alive && q.cells.length);
-      let want = Math.round(bots.length * BOT_TEAM_SHARE) - bots.filter(q => q.team).length;
-      for (const p of bots) {
-        if (want < 2) break;
-        if (p.team || rng() < 0.5) continue;
-        const c = centerOf(p), pm = totalMass(p);
-        const size = randInt(BOT_TEAM_SIZE[0], Math.min(BOT_TEAM_SIZE[1], want));
-        const mates = bots.filter(q => {
-          if (q === p || q.team) return false;
-          const qm = totalMass(q), qc = centerOf(q);
-          return qm < pm * 2 && pm < qm * 2 && Math.hypot(qc.x - c.x, qc.y - c.y) < BOT_TEAM_JOIN_DIST;
-        }).slice(0, size - 1);
-        if (!mates.length) continue;
-        const t = { id: nextId++, members: [p, ...mates], until: w.tick + randInt(BOT_TEAM_DURATION[0], BOT_TEAM_DURATION[1]) };
-        for (const m of t.members) m.team = t;
-        w.teams.push(t); w.stats.teamsFormed++; want -= t.members.length;
+    }
+
+    // ---------- JAKT ----------
+    function huntAim(p, prey) { // 10: avskjæring + 45° mot nærmeste vegg
+      let big = p.cells[0];
+      for (const c of p.cells) if (c.r > big.r) big = c;
+      const d = dist(prey, big), lead = Math.min(BOT_LEAD_MAX_TICKS, d / (speedOf(big.r) || 1));
+      let ax = prey.x + (prey.vx || 0) * lead, ay = prey.y + (prey.vy || 0) * lead;
+      const wi = wallInfo(prey.x, prey.y);
+      if (wi.dist < BOT_WALL_PRESS_DIST) {
+        const hx = (prey.x - big.x) / (d || 1), hy = (prey.y - big.y) / (d || 1);
+        const bx = wi.nx + hx, by = wi.ny + hy, bl = Math.hypot(bx, by);
+        if (bl > 0.1) { ax += bx / bl * prey.r * BOT_CUTOFF_OFFSET; ay += by / bl * prey.r * BOT_CUTOFF_OFFSET; }
       }
+      return { x: ax, y: ay };
+    }
+    function pickPrey(p, sc, st) {
+      const edible = n => st.big.r >= n.r * cfg.EAT_RATIO && !(n.id === p.giveUpId && w.tick < p.giveUpUntil);
+      const nearest = (owner) => {
+        let b = null, bd = Infinity;
+        for (const n of sc.enemyCells) if (n.owner === owner && edible(n)) { const d = dist(n, st.big); if (d < bd) { bd = d; b = n; } }
+        return b;
+      };
+      // hevn og forræderi først
+      if (p.betrayTarget && w.tick < p.betrayUntil) { const n = nearest(p.betrayTarget); if (n) return { n, kind: 'hunt' }; }
+      if (p.revengeTarget && w.tick < p.revengeUntil) { const n = nearest(p.revengeTarget); if (n) return { n, kind: 'hunt' }; }
+      if (st.tm < BOT_FARM_UNTIL) return null; // 1: tidlig fase spiser bare mat
+      // 5: frenzy – splittede kjemper, minste biter først
+      let best = null, bs = 0;
+      for (const n of sc.enemyCells) {
+        if (!edible(n)) continue;
+        const o = n.owner, d = dist(n, st.big);
+        const split = recentlyPopped(o) && o.cells.length >= BOT_FRENZY_MIN_PIECES;
+        if (split && st.tm < BOT_MID_MAX * 4) {
+          const s = 3000 / (d + 50) / Math.sqrt(massOf(n.r));
+          if (s > bs) { bs = s; best = { n, kind: 'frenzy' }; }
+          continue;
+        }
+        if (p.kind === 'farmer' && d > st.big.r + n.r) continue; // farmere jakter ikke
+        const pm = massOf(n.r), ratio = pm / st.tm;
+        if (ratio < BOT_PREY_MASS_RANGE[0] || ratio > BOT_PREY_MASS_RANGE[1]) continue;
+        // 9: stor fase fokuserer på store celler
+        const weight = st.tm >= BOT_MID_MAX ? pm * pm / st.tm : pm;
+        const s = weight / (d + 50);
+        if (s > bs) { bs = s; best = { n, kind: 'hunt' }; }
+      }
+      return best;
+    }
+    function splitSafe(sc, prey, half) { // ingen andre celler i nærheten kan spise halvdelen etterpå
+      for (const t of sc.enemyCells) {
+        if (t === prey) continue;
+        if (threatMass(t) >= half * EAT_MASS && dist(t, prey) < t.r + BOT_SPLIT_RANGE * 0.6) return false;
+      }
+      return true;
+    }
+    function isolated(sc, prey, st) {
+      for (const t of sc.enemyCells) if (t.owner !== prey.owner && massOf(t.r) >= st.bigMass * 0.25 && dist(t, prey) < BOT_ISOLATED_DIST) return false;
+      return true;
+    }
+    function botSplitDecision(p, sc, st, prey) {
+      if (w.tick < p.nextSplit || st.big.r < cfg.SPLIT_MIN_R || st.tm < BOT_FARM_UNTIL || sc.threat) return;
+      const pm = massOf(prey.r), d = dist(prey, st.big);
+      if (pm < st.tm * BOT_SPLIT_MIN_PREY) return;                  // 4: aldri split for små mål
+      if (pm > st.bigMass * BOT_SPLIT_MAX_RATIO) return;             // 4: under 40 % av cellen som splittes
+      if (d - prey.r * 0.5 > BOT_SPLIT_RANGE) return;
+      const big = st.tm >= BOT_MID_MAX;
+      if (!big && st.cs.length >= BOT_MAX_CELLS_MID) return;         // 4: maks 2 celler i midtfasen
+      if (big && st.tm < BOT_BIG_DOMINANCE * sc.secondMass && !isolated(sc, prey, st)) return; // 8
+      let chance = BOT_SPLIT_CHANCE[p.kind];
+      if (sc.preyCount >= 2) chance = Math.min(1, chance + BOT_MULTI_PREY_BONUS); // 12
+      if (rng() > chance) return;
+      const canDouble = big && p.kind === 'aggressive' && pm < st.bigMass * BOT_DOUBLESPLIT_MAX_RATIO &&
+        st.cs.length === 1 && st.big.r / Math.SQRT2 >= cfg.SPLIT_MIN_R && splitSafe(sc, prey, st.bigMass / 4);
+      if (canDouble) p.splitQueue += 2;
+      else if (splitSafe(sc, prey, st.bigMass / 2)) p.splitQueue += 1;
+      else return;
+      p.nextSplit = w.tick + BOT_SPLIT_COOLDOWN;
+    }
+    function botHunt(p, sc, st) {
+      const pick = pickPrey(p, sc, st);
+      if (!pick) { p.prey = null; return false; }
+      const prey = pick.n, d = dist(prey, st.big), pm = massOf(prey.r);
+      const mult = isTop3(p) ? BOT_TOP3_CHASE_MULT : 1;
+      if (p.prey !== prey) {
+        p.prey = prey; p.chaseBest = d; p.chaseUntil = w.tick + randInt(BOT_GIVE_UP[0], BOT_GIVE_UP[1]) * mult;
+      } else if (d < p.chaseBest * 0.8) {
+        p.chaseBest = d; p.chaseUntil = w.tick + randInt(BOT_GIVE_UP[0], BOT_GIVE_UP[1]) * mult;
+      }
+      // 11: gi opp raske små bytter langt fra vegg, eller etter 6–10 s uten fremgang
+      const fastAndFree = pm < st.bigMass * BOT_FAST_PREY_RATIO && wallInfo(prey.x, prey.y).dist > BOT_WALL_NEAR &&
+        d - prey.r * 0.5 > BOT_SPLIT_RANGE && pick.kind !== 'frenzy';
+      if (w.tick > p.chaseUntil || fastAndFree) {
+        p.giveUpId = prey.id; p.giveUpUntil = w.tick + 125; p.prey = null;
+        return false;
+      }
+      if (pick.kind === 'frenzy') {
+        const key = prey.owner.id + ':' + prey.owner.poppedAt;
+        if (p.frenzyKey !== key) { p.frenzyKey = key; w.stats.frenzies++; }
+      }
+      p.mode = pick.kind;
+      const aim = huntAim(p, prey); p.tx = aim.x; p.ty = aim.y;
+      botSplitDecision(p, sc, st, prey);
+      return true;
+    }
+
+    // ---------- TIDLIG FASE: parasitt og mat ----------
+    function bestFood(p, sc, st) {
+      // 3: farm i områdene bak store celler som slåss
+      let fight = null;
+      if (st.tm < BOT_FARM_UNTIL) {
+        const bigs = sc.enemyCells.filter(c => massOf(c.r) >= st.tm * BOT_PARASITE_GIANT_RATIO);
+        for (let i = 0; i < bigs.length && !fight; i++) for (let j = i + 1; j < bigs.length; j++) {
+          if (bigs[i].owner !== bigs[j].owner && dist(bigs[i], bigs[j]) < bigs[i].r + bigs[j].r + BOT_FIGHT_DIST) { fight = [bigs[i], bigs[j]]; break; }
+        }
+      }
+      let best = null, bs = 0;
+      for (const f of sc.foods) {
+        const d = Math.hypot(f.x - st.cx, f.y - st.cy);
+        let s = massOf(f.r) / (d + 30) * (p.kind === 'farmer' ? 1.5 : 1);
+        if (fight) {
+          const e0 = dist(f, fight[0]) - fight[0].r, e1 = dist(f, fight[1]) - fight[1].r;
+          if (Math.min(e0, e1) > BOT_FIGHT_SAFE && Math.min(e0, e1) < BOT_FIGHT_SAFE * 3) s *= 2;
+        }
+        if (s > bs) { bs = s; best = f; }
+      }
+      return best;
+    }
+    function botParasite(p, sc, st) {
+      const g = sc.giant;
+      if (!g || st.tm >= BOT_PARASITE_MAX) return false;
+      const vl = Math.hypot(g.vx || 0, g.vy || 0);
+      if (vl < 0.5) return false;
+      const ux = g.vx / vl, uy = g.vy / vl, px = -uy, py = ux;
+      const side = (st.cx - g.x) * px + (st.cy - g.y) * py >= 0 ? 1 : -1;
+      const r = g.r + st.big.r + BOT_PARASITE_GAP;
+      const tx = g.x + side * px * r, ty = g.y + side * py * r;
+      const f = bestFood(p, sc, st);
+      p.mode = 'parasite'; w.stats.parasites++;
+      if (f && Math.hypot(f.x - tx, f.y - ty) < 300) { p.tx = f.x; p.ty = f.y; } else { p.tx = tx; p.ty = ty; }
+      return true;
+    }
+    function avoidViruses(p, sc, st) {
+      if (st.cs.length >= cfg.MAX_CELLS || st.tm > BOT_VIRUS_EAT_MIN_MASS || st.big.r < cfg.VIRUS_R * cfg.EAT_RATIO) return;
+      for (const v of sc.viruses) {
+        const d = dist(v, st.big);
+        if (d - v.r - st.big.r < BOT_VIRUS_AVOID_EDGE) { p.tx += (st.big.x - v.x) / (d || 1) * 400; p.ty += (st.big.y - v.y) / (d || 1) * 400; }
+      }
+    }
+
+    // ---------- styring ----------
+    function botTrack(p) {
+      if (p.mode === 'virusShoot') {
+        const v = p.shootVirus;
+        if (w.tick >= p.modeUntil || !v || v.removed || p.lastVirusShotTick >= p.modeStart) resetBotState(p);
+        return;
+      }
+      if (!p.prey || (p.mode !== 'hunt' && p.mode !== 'frenzy')) return;
+      if (p.prey.removed) { p.prey = null; return; }
+      const aim = huntAim(p, p.prey); p.tx = aim.x; p.ty = aim.y; clampTarget(p);
+    }
+    function botThink(p) {
+      if (p.mode === 'virusShoot') return; // fullfører skytingen
+      const st = botState(p);
+      p.speedMul = 1; p.ejectAim = null;
+      const sc = botScan(p, st);
+      // virus-skyting går foran flukt når jegeren ikke er helt inntil (viruset er skjoldet)
+      if ((!sc.threat || sc.threat.edge > BOT_VIRUS_SHOOT_SAFE_EDGE) && botTryVirusShot(p, sc, st)) return;
+      if (botFlee(p, sc, st)) return clampTarget(p);
+      if (botAfterPop(p, sc, st)) return clampTarget(p);
+      if (botBait(p, sc, st)) return clampTarget(p);
+      if (botAlly(p, sc, st)) return clampTarget(p);
+      if (botHunt(p, sc, st)) return clampTarget(p);
+      if (botParasite(p, sc, st)) { avoidViruses(p, sc, st); return clampTarget(p); }
+      if (st.cs.length > 1) { p.mode = 'regroup'; p.tx = st.mx; p.ty = st.my; avoidViruses(p, sc, st); return clampTarget(p); }
+      const f = bestFood(p, sc, st);
+      if (f) { p.mode = 'farm'; p.tx = f.x; p.ty = f.y; }
+      else {
+        p.mode = 'wander';
+        if (!p.wander || Math.hypot(p.wander.x - st.cx, p.wander.y - st.cy) < 100) p.wander = { x: rand(300, S - 300), y: rand(300, S - 300) };
+        p.tx = p.wander.x; p.ty = p.wander.y;
+      }
+      avoidViruses(p, sc, st);
+      clampTarget(p);
     }
 
     // ---------- tick ----------
     function step() {
       const all = [w.cells, w.food, w.viruses, w.ejected];
-      for (const list of all) for (const n of list) { n.px = n.x; n.py = n.y; n.pr = n.r; }
+      for (const list of all) for (const n of list) { n.vx = n.x - n.px; n.vy = n.y - n.py; n.px = n.x; n.py = n.y; n.pr = n.r; }
       if (w.cells.length) gridBuild();
       for (const p of w.players) {
         if (!p.isBot || !p.alive || !p.cells.length) continue;
@@ -597,7 +978,8 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
       for (const n of w.ejected) if (n.boost > 0) boostNode(n);
       for (const n of w.viruses) if (n.boost > 0) boostNode(n);
       for (const p of w.players) {
-        for (const c of p.cells.slice()) { movePlayer(c, p); boostNode(c); autoSplit(c, p); }
+        const com = p.cells.length > 1 && w.tick >= p.mergeAt ? massCenter(p) : null;
+        for (const c of p.cells.slice()) { movePlayer(c, p, com); boostNode(c); autoSplit(c, p); }
       }
       if ((w.tick + 3) % cfg.DECAY_EVERY === 0) for (const c of w.cells) if (!c.removed) decay(c);
       // rigid
@@ -605,6 +987,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
         const cs = p.cells;
         for (let i = 0; i < cs.length; i++) for (let j = 0; j < cs.length; j++) if (i !== j) rigidOwn(cs[i], cs[j]);
       }
+      for (const p of w.players) if (p.cells.length > 1 && w.tick >= p.mergeAt) clusterMerge(p);
       gridBuild();
       const twoE = cfg.EJECT_R * 2;
       for (const e of w.ejected) {
@@ -627,7 +1010,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
       for (const p of w.players) {
         if (p.alive && p.cells.length === 0) {
           p.alive = false; p.deathTick = w.tick;
-          if (p.isBot) { w.stats.botDeaths++; resetBotState(p); p.team = null; }
+          if (p.isBot) { w.stats.botDeaths++; resetBotState(p); if (p.team) dissolve(p.team); p.allyOffer = null; p.allyReply = null; }
           if (w.onDeath) w.onDeath(p);
         } else if (p.alive) {
           p.maxMass = Math.max(p.maxMass, totalMass(p));
@@ -637,7 +1020,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
       }
       for (let i = 0; i < cfg.FOOD_SPAWN_PER_TICK && w.food.length < cfg.FOOD_COUNT; i++) spawnFood();
       if (w.viruses.length < cfg.VIRUS_COUNT) spawnVirus();
-      if (w.tick % BOT_TEAM_CHECK_TICKS === 0) manageTeams();
+      if (w.tick % 25 === 0) manageAlliances();
       if (w.tick % 25 === 0) updateLeaderboard();
       w.tick++;
     }
@@ -954,7 +1337,7 @@ const BOT_SPLITKILL_WINDOW = 25;                // et drap innen 25 tick etter s
   }
   function skinFor(p) {
     if (p === me && mySkin) return mySkin;
-    const flag = flagFor(p.name);
+    const flag = flagFor(p.baseName || p.name);
     if (flag) return flag;
     if (!p.isBot) return null;
     if (!skinCache.has('b:' + p.id)) skinCache.set('b:' + p.id, botSkin(p));

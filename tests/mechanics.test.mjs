@@ -66,31 +66,32 @@ test('egne celler < 13 tick kolliderer ikke, deretter masseveid stiv push', () =
   const { w, p } = setup();
   w.spawnPlayer(p, 4500, 4500, 100);
   const b = w.addCell(p, 4550, 4500, 50);
-  p.speedMul = 0;
+  p.speedMul = 0; p.mergeAt = 1e9;
   w.step();
   near(p.cells[0].x, 4500); near(b.x, 4550);
   for (const c of p.cells) c.born = -20;
+  p.mergeAt = 1e9;
   w.step();
   const [a] = p.cells;
   // to retninger per tick som i MultiOgar; større celle flytter seg mindre
   assert.ok(4500 - a.x > 0 && b.x - 4550 > 4 * (4500 - a.x) * 0.9, `a=${a.x} b=${b.x}`);
 });
 
-test('merge: 12 s + 1 % av massen og d < R - r/3', () => {
+test('merge: felles timer 12 s + 1 % av total masse; kjede-klynge slås sammen i ett tick', () => {
   const { w, p } = setup();
-  w.spawnPlayer(p, 4500, 4500, 100);
-  const b = w.addCell(p, 4520, 4500, 50);
-  p.speedMul = 0;
-  for (const c of p.cells) c.born = -(Math.ceil((12 + 0.01 * 100) * 25) - 2);
+  w.spawnPlayer(p, 4500, 4500, Math.sqrt(400 * 100));
+  p.speedMul = 0; p.splitQueue = 1;
   w.step();
-  assert.equal(p.cells.length, 2, 'ikke merge før tiden');
-  assert.ok(b.x - p.cells[0].x > 100, 'stiv kollisjon før merge-tid');
-  w.step();
-  b.x = p.cells[0].x + 20; b.y = p.cells[0].y;
-  w.step();
-  assert.equal(p.cells.length, 1);
-  near(p.cells[0].r, Math.sqrt(100 * 100 + 50 * 50));
-  assert.ok(b.removed);
+  assert.equal(p.mergeAt - (w.tick - 1), Math.ceil((12 + 0.01 * 400) * 25), 'timer = (12 + 1 % av 400) s');
+  // kjede A-B-C som rører hverandre, timeren ute
+  const { w: w2, p: q } = setup();
+  w2.spawnPlayer(q, 4000, 4500, 100);
+  w2.addCell(q, 4190, 4500, 100); w2.addCell(q, 4380, 4500, 100);
+  q.speedMul = 0;
+  w2.step();
+  assert.equal(q.cells.length, 1, 'hele kjeden i ett tick');
+  near(massOf(q.cells[0].r), 300, 1e-6);
+  near(q.cells[0].x, 4190, 1e-6);
 });
 
 test('spising: byttets masse * 1.25 <= egen masse og d < R - r/3', () => {
@@ -122,6 +123,7 @@ test('370 masse kjører rett over 240 masse og spiser den; splittet 2x185 kan ik
   ({ w, p } = setup());
   q = w.addPlayer('B');
   w.spawnPlayer(p, 3000, 4500, Math.sqrt(18500)); w.addCell(p, 3000, 4800, Math.sqrt(18500));
+  p.mergeAt = 1e9; // som etter en ekte splitt
   w.spawnPlayer(q, 3600, 4500, Math.sqrt(24000));
   q.speedMul = 0; p.tx = 6000; p.ty = 4500;
   for (let i = 0; i < 250; i++) w.step();
@@ -307,16 +309,32 @@ test('masse bevart: 2000 masse delt i 4 skyter 60 pellets i hjørnet og spiser a
   assert.ok(Math.abs(after - before) < 1);
 });
 
-test('bot-kamp: 3 minutter uten spiller gir split-drap, virus skutt mot noen, team og døde boter', () => {
+test('erfarne boter: 5 minutter uten spiller', () => {
   const w = createWorld({ rng: seeded(2026) });
   w.populate();
-  const kinds = w.players.reduce((a, p) => (a[p.kind] = (a[p.kind] || 0) + 1, a), {});
-  for (let i = 0; i < 25 * 180; i++) w.step();
+  for (let i = 0; i < 25 * 300; i++) w.step();
   const st = w.stats;
-  console.log(`  personligheter ${JSON.stringify(kinds)}`);
   console.log(`  ${JSON.stringify(st)}`);
-  assert.ok(st.splitKills > 0, 'split-drap');
-  assert.ok(st.virusShotsAimed > 0, 'virus skutt mot noen');
-  assert.ok(st.teamsFormed > 0, 'team dannet');
-  assert.ok(st.botDeaths > 0, 'døde boter');
+  for (const k of ['splitKills', 'virusShotsAimed', 'frenzies', 'alliances', 'betrayals', 'escapes']) assert.ok(st[k] > 0, k);
+});
+
+test('16-split ved 2000 masse uten styring: tick fra første merge til én celle', () => {
+  const w = createWorld({ rng: seeded(5), cfg: { ...EMPTY, DECAY_RATE: 0 } });
+  const p = w.addPlayer('A');
+  w.spawnPlayer(p, 4500, 4500, Math.sqrt(2000 * 100));
+  p.speedMul = 0; p.splitQueue = 4;
+  w.step();
+  assert.equal(p.cells.length, 16);
+  let first = null;
+  while (p.cells.length > 1 && w.tick < 25 * 120) {
+    const n = p.cells.length;
+    w.step();
+    if (first === null && p.cells.length < n) {
+      first = w.tick;
+      console.log(`  timer ute etter ${((p.mergeAt - 1) * 0.04).toFixed(2)} s; første merge tick ${first}, ${p.cells.length} celler igjen`);
+    }
+  }
+  assert.equal(p.cells.length, 1);
+  near(massOf(p.cells[0].r), 2000, 1e-6);
+  console.log(`  ${w.tick - first + 1} tick fra første merge til én celle (merge-hendelser ${w.stats.merges})`);
 });
