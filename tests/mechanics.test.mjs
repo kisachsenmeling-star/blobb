@@ -82,7 +82,7 @@ test('merge: felles timer 12 s + 1 % av total masse; kjede-klynge slås sammen i
   w.spawnPlayer(p, 4500, 4500, Math.sqrt(400 * 100));
   p.speedMul = 0; p.splitQueue = 1;
   w.step();
-  assert.equal(p.mergeAt - (w.tick - 1), Math.ceil((12 + 0.01 * 400) * 25), 'timer = (12 + 1 % av 400) s');
+  assert.equal(p.mergeAt - (w.tick - 1), Math.ceil((8 + 0.003 * 400) * 25), 'timer = (8 + 0,3 % av 400) s');
   // kjede A-B-C som rører hverandre, timeren ute
   const { w: w2, p: q } = setup();
   w2.spawnPlayer(q, 4000, 4500, 100);
@@ -377,4 +377,32 @@ test('minions SIRKEL: hver minion skyter seg bort og respawner', () => {
   const v = [...vanished.values()], r = [...respawned.values()];
   console.log(`  SIRKEL 10 s: forsvant per minion ${JSON.stringify(v)}, respawnet ${JSON.stringify(r)}, pellets ute ${w.ejected.length}`);
   assert.ok(v.every(x => x >= 1) && r.every(x => x >= 1));
+});
+
+test('merge-timer: 14 s ved 2000, 23 s ved 5000; virus-sprekk nullstiller ikke, egen splitt gjør', () => {
+  for (const [m, sec] of [[2000, 14], [5000, 23]]) {
+    const { w, p } = setup();
+    w.spawnPlayer(p, 4500, 4500, Math.sqrt(m * 100)); p.speedMul = 0; p.splitQueue = 1;
+    w.step();
+    near((p.mergeAt - (w.tick - 1)) * 0.04, sec, 0.05);
+  }
+  const { w, p } = setup();
+  w.spawnPlayer(p, 3000, 4500, Math.sqrt(1000 * 100)); p.speedMul = 0; p.tx = 3000; p.ty = 4500; p.splitQueue = 1;
+  w.step();
+  const timer = p.mergeAt;
+  for (let i = 0; i < 50; i++) w.step();
+  const big = p.cells.reduce((a, b) => (a.r > b.r ? a : b));
+  w.viruses.push(w.makeNode(T.VIRUS, big.x, big.y, 100));
+  w.step();
+  assert.ok(p.cells.length > 2, 'sprakk');
+  assert.equal(p.mergeAt, timer, 'virus-sprekk endret ikke timeren');
+  // egen splitt mens timeren går: starter på nytt
+  const { w: w2, p: q } = setup();
+  w2.spawnPlayer(q, 4500, 4500, Math.sqrt(1000 * 100)); q.speedMul = 0; q.splitQueue = 1;
+  w2.step();
+  const t2 = q.mergeAt;
+  for (let i = 0; i < 50; i++) w2.step();
+  q.splitQueue = 1; w2.step();
+  assert.equal(q.cells.length, 4);
+  assert.ok(q.mergeAt > t2, 'egen splitt starter timeren på nytt');
 });

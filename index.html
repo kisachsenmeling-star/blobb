@@ -8,8 +8,8 @@ const EAT_MASS_RATIO = 1.25;     // spising: byttets masse * 1.25 <= din celles 
 const EAT_DEPTH_DIV = 3;         // ... og avstand mellom sentre < din radius - byttets radius / 3
 const START_MASS = 32;           // startmasse (radius 56.57)
 const MIN_MASS = 10;             // minstemasse ved decay
-const MERGE_BASE = 12;           // felles merge-timer i sekunder: 12 s ...
-const MERGE_PER_MASS = 0.01;     // ... + 1 % av spillerens TOTALE masse (i sekunder); settes ved hver splitt
+const MERGE_BASE = 8;            // felles merge-timer i sekunder: 8 s ...
+const MERGE_PER_MASS = 0.003;    // ... + 0,3 % av spillerens TOTALE masse (i sekunder). 2000 masse = 14 s, 5000 = 23 s
 const MERGE_PULL = 1.0;          // når timeren er ute trekkes cellene mot felles massesentrum (x cellens fart)
 const EJECT_MASS = 30;           // masse per eject: cellen mister nøyaktig dette, og pelleten er nøyaktig dette
 const EJECT_MIN_MASS = 40;       // minste cellemasse for å skyte ut (cellen går aldri under 10)
@@ -82,9 +82,9 @@ const BOT_HIDE_SEARCH = 700;                    // hvor langt unna et gjemme-vir
 // virus
 const BOT_VIRUS_SHOOT_MIN_MASS = 170;           // minst så mye masse for å skyte virus
 const BOT_VIRUS_SHOOT_ENEMY_RATIO = 2;          // fienden må ha over 2x egen masse
-const BOT_VIRUS_SHOOT_REACH = 500;              // maks avstand fra cellekant til virus
+const BOT_VIRUS_SHOOT_REACH = 650;              // maks avstand fra cellekant til virus
 const BOT_VIRUS_SHOOT_RANGE = 900;              // maks avstand fra virus til fiende
-const BOT_VIRUS_SHOOT_ALIGN = 0.94;             // cos-vinkel: bot -> virus -> fiende på linje
+const BOT_VIRUS_SHOOT_ALIGN = 0.90;             // cos-vinkel: bot -> virus -> fiende på linje
 const BOT_VIRUS_SHOOT_MAX_TICKS = 36;
 const BOT_VIRUS_SHOOT_SAFE_EDGE = 300;          // skyter virus selv om jegeren er nær, men ikke nærmere enn dette
 const BOT_VIRUS_SHOOT_COOLDOWN = 250;
@@ -231,7 +231,8 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       for (const c of p.cells) { const cm = c.r * c.r; x += c.x * cm; y += c.y * cm; m += cm; }
       return { x: x / m, y: y / m };
     }
-    // Felles timer: hver splitt (manuell, virus, auto) starter den på nytt for alle cellene
+    // Felles timer: egen splitt starter den på nytt; virus-sprekk og auto-split starter den bare hvis ingen går
+    function startMergeTimerIfIdle(p) { if (w.tick >= p.mergeAt) resetMergeTimer(p); }
     function resetMergeTimer(p) {
       p.mergeAt = w.tick + Math.ceil((cfg.MERGE_BASE + cfg.MERGE_PER_MASS * totalMass(p)) * 25);
     }
@@ -305,7 +306,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     function autoSplit(c, p) {
       if (c.removed || c.r < cfg.MAX_R) return;
       if (p.cells.length >= cfg.MAX_CELLS) c.r = cfg.MAX_R;
-      else if (splitPlayerCell(p, c, rng() * 2 * Math.PI, massOf(c.r) * 0.5)) resetMergeTimer(p);
+      else if (splitPlayerCell(p, c, rng() * 2 * Math.PI, massOf(c.r) * 0.5)) startMergeTimerIfIdle(p);
     }
     function decay(c) {
       if (c.r <= cfg.MIN_R) return;
@@ -345,7 +346,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
         }
       }
       for (const m of splits) splitPlayerCell(p, cell, 2 * Math.PI * rng(), m);
-      if (splits.length) resetMergeTimer(p);
+      if (splits.length) startMergeTimerIfIdle(p);
     }
     // Virus teller pellets (uavhengig av pellet-masse); radius vises voksende mot VIRUS_MAX_R
     function feedVirus(v, pellet) {
@@ -1592,6 +1593,18 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     for (const v of vis) {
       if (v.n.type === T.VIRUS) drawVirus(v.x, v.y, v.r);
       else drawCell(v.n, v.x, v.y, v.r, z);
+    }
+    // nedtelling til merge over min største celle
+    if (me && me.alive && me.cells.length > 1 && world.tick < me.mergeAt) {
+      let big = me.cells[0];
+      for (const c of me.cells) if (c.r > big.r) big = c;
+      const x = big.px + (big.x - big.px) * alpha, y = big.py + (big.y - big.py) * alpha, r = big.pr + (big.r - big.pr) * alpha;
+      const secs = Math.ceil((me.mergeAt - world.tick) * CFG.TICK_MS / 1000);
+      const fs = 16 / z;
+      ctx.font = `800 ${fs}px -apple-system, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.2; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
+      const t = `⏱ ${secs}s`;
+      ctx.strokeText(t, x, y - r - 6 / z); ctx.fillText(t, x, y - r - 6 / z);
     }
     // joystick (skjermkoordinater)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
