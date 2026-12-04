@@ -44,19 +44,23 @@ test('splitt: halv masse, boost 780*r^0.0122, avtar med 1/9 per tick', () => {
   near(child.x - 4500, B / 9);
 });
 
-test('splitt-grense r >= 59.16 og maks 16 celler (2× og 16× via kø)', () => {
+test('splitt-grense 20 masse, én split per tick, maks 16 celler', () => {
   let { w, p } = setup();
-  w.spawnPlayer(p, 4500, 4500, 59.1); p.splitQueue = 1; w.step();
+  w.spawnPlayer(p, 4500, 4500, Math.sqrt(19.99 * 100)); p.splitQueue = 1; w.step();
   assert.equal(p.cells.length, 1);
   ({ w, p } = setup());
-  w.spawnPlayer(p, 4500, 4500, 59.2); p.splitQueue = 1; w.step();
+  w.spawnPlayer(p, 4500, 4500, Math.sqrt(20 * 100)); p.splitQueue = 1; w.step();
   assert.equal(p.cells.length, 2);
+  for (const c of p.cells) near(massOf(c.r), 10, 1e-6);
   ({ w, p } = setup());
   w.spawnPlayer(p, 4500, 4500, 200); p.splitQueue = 2; w.step();
-  assert.equal(p.cells.length, 4, 'dobbel-splitt');
+  assert.equal(p.cells.length, 2, '2×: første split i første tick');
+  w.step();
+  assert.equal(p.cells.length, 4, '2×: andre split i neste tick');
   ({ w, p } = setup());
-  w.spawnPlayer(p, 4500, 4500, 500); p.splitQueue = 4; w.step();
-  assert.equal(p.cells.length, 16, '16-splitt');
+  w.spawnPlayer(p, 4500, 4500, 500); p.splitQueue = 4;
+  for (let i = 0; i < 4; i++) w.step();
+  assert.equal(p.cells.length, 16, '16-splitt over 4 tick');
   near(total(p), 2500, 1e-6);
   p.splitQueue = 1; w.step();
   assert.equal(p.cells.length, 16);
@@ -77,21 +81,28 @@ test('egne celler < 13 tick kolliderer ikke, deretter masseveid stiv push', () =
   assert.ok(4500 - a.x > 0 && b.x - 4550 > 4 * (4500 - a.x) * 0.9, `a=${a.x} b=${b.x}`);
 });
 
-test('merge: felles timer 12 s + 1 % av total masse; kjede-klynge slås sammen i ett tick', () => {
+test('merge: felles timer, tak 30 s; egne celler smelter når d < R - r/3', () => {
   const { w, p } = setup();
   w.spawnPlayer(p, 4500, 4500, Math.sqrt(400 * 100));
   p.speedMul = 0; p.splitQueue = 1;
   w.step();
   assert.equal(p.mergeAt - (w.tick - 1), Math.ceil((8 + 0.003 * 400) * 25), 'timer = (8 + 0,3 % av 400) s');
-  // kjede A-B-C som rører hverandre, timeren ute
+  const { w: w3, p: big } = setup();
+  w3.spawnPlayer(big, 4500, 4500, Math.sqrt(20000 * 100)); big.speedMul = 0; big.splitQueue = 1;
+  w3.step();
+  assert.equal(big.mergeAt - (w3.tick - 1), 30 * 25, 'aldri over 30 s');
   const { w: w2, p: q } = setup();
-  w2.spawnPlayer(q, 4000, 4500, 100);
-  w2.addCell(q, 4190, 4500, 100); w2.addCell(q, 4380, 4500, 100);
-  q.speedMul = 0;
+  w2.spawnPlayer(q, 4000, 4500, 100); w2.addCell(q, 4000 + 100 - 50 / 3 + 0.5, 4500, 50);
+  q.speedMul = 0; q.mergeAt = 1e9; for (const c of q.cells) c.born = -100;
   w2.step();
-  assert.equal(q.cells.length, 1, 'hele kjeden i ett tick');
-  near(massOf(q.cells[0].r), 300, 1e-6);
-  near(q.cells[0].x, 4190, 1e-6);
+  assert.equal(q.cells.length, 2, 'ikke før timeren');
+  q.mergeAt = 0;
+  const two = q.cells.slice();
+  two[1].x = two[0].x + 100 - 50 / 3 - 0.5;
+  w2.step();
+  assert.equal(q.cells.length, 1, 'smelter når overlapp er nok');
+  near(massOf(q.cells[0].r), 125, 1e-6);
+  assert.equal(w2.mergeFx.length, 1, 'glide-effekt meldt til grafikken');
 });
 
 test('spising: byttets masse * 1.25 <= egen masse og d < R - r/5', () => {
@@ -235,7 +246,7 @@ test('måling: 16-split ved 400 masse -> én celle igjen', () => {
   const { w, p } = setup();
   w.spawnPlayer(p, 4500, 4500, 200);
   p.tx = 4500; p.ty = 4500; p.splitQueue = 4;
-  w.step();
+  for (let i = 0; i < 4; i++) w.step();
   assert.equal(p.cells.length, 16);
   const start = w.tick;
   while (p.cells.length > 1 && w.tick - start < 25 * 120) w.step();
@@ -273,7 +284,7 @@ test('masse bevart: 2000 masse delt i 4 skyter 60 pellets i hjørnet og spiser a
   const p = w.addPlayer('A');
   w.spawnPlayer(p, 700, 700, Math.sqrt(2000 * 100));
   p.tx = 0; p.ty = 0; p.speedMul = 0; p.splitQueue = 2;
-  w.step();
+  w.step(); w.step();
   assert.equal(p.cells.length, 4);
   const before = w.totalMass(p);
   // spre de 4 cellene i en bue 1000 enheter fra hjørnet, så pellets lander i hjørnet
@@ -323,7 +334,7 @@ test('16-split ved 2000 masse uten styring: tick fra første merge til én celle
   const p = w.addPlayer('A');
   w.spawnPlayer(p, 4500, 4500, Math.sqrt(2000 * 100));
   p.speedMul = 0; p.splitQueue = 4;
-  w.step();
+  for (let i = 0; i < 4; i++) w.step();
   assert.equal(p.cells.length, 16);
   let first = null;
   while (p.cells.length > 1 && w.tick < 25 * 120) {
@@ -414,4 +425,61 @@ test('bot-mot-bot-drap: 5 minutter uten meg, minst 15 drap', () => {
   const st = w.stats;
   console.log(`  drap (bot døde helt): ${st.botKills}, uten split ${st.botKillsNoSplit}; celler spist bot-mot-bot: ${st.botCellKills}, uten split ${st.botCellKillsNoSplit}; jakt-splitter ${st.huntSplits}`);
   assert.ok(st.botKills >= 15, `drap ${st.botKills}`);
+});
+
+test('16-split mot høyre ved 2000 masse: rett strek etter 1 s', () => {
+  const { w, p } = setup();
+  w.spawnPlayer(p, 3000, 4500, Math.sqrt(2000 * 100));
+  p.tx = 8000; p.ty = 4500; p.splitQueue = 4;
+  for (let i = 0; i < 25; i++) w.step();
+  assert.equal(p.cells.length, 16);
+  const xs = p.cells.map(c => c.x), len = Math.max(...xs) - Math.min(...xs);
+  const dev = Math.max(...p.cells.map(c => Math.abs(c.y - 4500)));
+  console.log(`  rett strek: lengde ${len.toFixed(0)}, største avvik ${dev.toFixed(2)} (${(dev / len * 100).toFixed(2)} %)`);
+  assert.ok(dev / len < 0.15);
+});
+
+test('splitte på nytt når en bit blir spist: 15 -> 16 med én split', () => {
+  const { w, p } = setup();
+  w.spawnPlayer(p, 3000, 4500, Math.sqrt(2000 * 100));
+  p.tx = 8000; p.ty = 4500; p.splitQueue = 4;
+  for (let i = 0; i < 25; i++) w.step();
+  const end = p.cells.reduce((a, b) => (a.x > b.x ? a : b));
+  const bot = w.addPlayer('Bot', true);
+  w.spawnPlayer(bot, end.x + 10, end.y, 135); bot.speedMul = 0; bot.nextThink = 1e9;
+  w.step();
+  const left = p.cells.length;
+  assert.ok(left < 16, 'en bit ble spist');
+  bot.cells[0].x = 8500; bot.cells[0].y = 500; // boten går videre
+  p.splitQueue = 1; w.step();
+  console.log(`  etter at boten spiste: ${left} celler; etter én split: ${p.cells.length}`);
+  assert.equal(p.cells.length, 16);
+});
+
+test('16× i runder: 400 masse i 3 biter og 200 masse gir 16; rapport for 150', () => {
+  const run = (masses) => {
+    const { w, p } = setup();
+    w.spawnPlayer(p, 3000, 4500, Math.sqrt(masses[0] * 100));
+    masses.slice(1).forEach((m, i) => w.addCell(p, 3000, 3000 + i * 600, Math.sqrt(m * 100)));
+    p.mergeAt = 1e9; p.tx = 8000; p.ty = 4500; p.splitToMax = true; p.splitRounds = 0;
+    let ticks = 0;
+    while (p.splitToMax && ticks < 20) { w.step(); ticks++; }
+    return { n: p.cells.length, ticks, min: Math.min(...p.cells.map(c => massOf(c.r))) };
+  };
+  const a = run([200, 120, 80]), b = run([200]), c = run([150]);
+  console.log(`  400 (200+120+80): ${a.n} celler etter ${a.ticks} tick; 200: ${b.n} celler etter ${b.ticks} tick; 150: ${c.n} celler, minste bit ${c.min.toFixed(2)} masse`);
+  assert.equal(a.n, 16); assert.equal(b.n, 16);
+});
+
+test('16-split ved 5000 masse: sekunder fra split til én celle', () => {
+  const w = createWorld({ rng: seeded(9), cfg: { ...EMPTY } });
+  const p = w.addPlayer('A');
+  w.spawnPlayer(p, 4500, 4500, Math.sqrt(5000 * 100));
+  p.tx = 4500; p.ty = 4500; p.splitToMax = true; p.splitRounds = 0;
+  const t0 = w.tick;
+  while ((p.cells.length > 1 || w.tick - t0 < 10) && w.tick - t0 < 25 * 60) w.step();
+  const sec = (w.tick - t0) * 0.04;
+  console.log(`  5000 masse: timer ${((p.mergeAt - t0) * 0.04).toFixed(2)} s, én celle etter ${sec.toFixed(2)} s`);
+  assert.equal(p.cells.length, 1);
+  assert.ok(sec < 35);
 });

@@ -6,10 +6,15 @@
 /* ================= JUSTERBARE KONSTANTER ================= */
 const EAT_MASS_RATIO = 1.25;     // spising: byttets masse * 1.25 <= din celles masse
 const EAT_DEPTH_DIV = 5;         // ... og avstand mellom sentre < din radius - byttets radius / 5
+const SPLIT_MIN_MASS = 20;       // minste cellemasse for å splitte (hver halvdel blir minst 10)
+const SPLIT_MAX_ROUNDS = 8;      // 16×: maks antall split-runder (én runde per tick)
 const START_MASS = 32;           // startmasse (radius 56.57)
 const MIN_MASS = 10;             // minstemasse ved decay
 const MERGE_BASE = 8;            // felles merge-timer i sekunder: 8 s ...
 const MERGE_PER_MASS = 0.003;    // ... + 0,3 % av spillerens TOTALE masse (i sekunder). 2000 masse = 14 s, 5000 = 23 s
+const MERGE_MAX = 30;            // merge-tid aldri over 30 s: min(30, 8 + 0,3 % av totalmassen)
+const MERGE_DEPTH_DIV = 3;       // egne celler smelter sammen når avstand < største radius - minste radius / 3
+const MERGE_FX_MS = 150;         // grafikk: liten celle glir inn og krymper over 150 ms
 const MERGE_PULL = 1.0;          // når timeren er ute trekkes cellene mot felles massesentrum (x cellens fart)
 const EJECT_MASS = 30;           // masse per eject: cellen mister nøyaktig dette, og pelleten er nøyaktig dette
 const EJECT_MIN_MASS = 40;       // minste cellemasse for å skyte ut (cellen går aldri under 10)
@@ -118,10 +123,10 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     VIRUS_COUNT: 30, VIRUS_MAX_COUNT: 100, VIRUS_R: 100, VIRUS_MAX_R: 141.421356237, VIRUS_V: 780,
     POP_MAX_R: 60, BOT_COUNT: 28,
     START_R: Math.sqrt(START_MASS * 100), MIN_R: Math.sqrt(MIN_MASS * 100), MAX_R: 1500, MAX_CELLS: 16,
-    SPLIT_MIN_R: 59.16079783, EJECT_MIN_R: Math.sqrt(EJECT_MIN_MASS * 100),
+    SPLIT_MIN_R: Math.sqrt(SPLIT_MIN_MASS * 100), EJECT_MIN_R: Math.sqrt(EJECT_MIN_MASS * 100),
     SPEED_BASE: 2.2, SPEED_EXP: -0.45,
     SPLIT_V: 780, SPLIT_EXP: 0.0122, BOOST_DIV: 9,
-    NO_COLLIDE_AGE: 13, MERGE_BASE, MERGE_PER_MASS, MERGE_PULL,
+    NO_COLLIDE_AGE: 13, MERGE_BASE, MERGE_PER_MASS, MERGE_PULL, MERGE_MAX, MERGE_DEPTH_DIV,
     EAT_RATIO: Math.sqrt(EAT_MASS_RATIO), EAT_DIV: EAT_DEPTH_DIV,
     EJECT_R: Math.sqrt(EJECT_MASS * 100), EJECT_LOSS: Math.sqrt(EJECT_MASS * 100), EJECT_V: 780, EJECT_SPREAD: 0.3, EJECT_COOLDOWN: 3,
     DECAY_RATE: 0.002, DECAY_EVERY: 25, BOT_RESPAWN_TICKS: 75
@@ -150,7 +155,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     let nextId = 1;
     const w = {
       cfg, T, tick: 0, players: [], cells: [], food: [], viruses: [], ejected: [],
-      leaderboard: [], onDeath: null, rng, teams: [],
+      leaderboard: [], onDeath: null, rng, teams: [], mergeFx: [],
       stats: { splitKills: 0, virusShots: 0, virusShotsAimed: 0, shotVirusPops: 0, frenzies: 0, alliances: 0, betrayals: 0,
         escapes: 0, botDeaths: 0, escapeSplits: 0, escapeEjects: 0, jukes: 0, hides: 0, parasites: 0, baits: 0,
         merges: 0, huntSplits: 0, botKills: 0, botKillsNoSplit: 0, botCellKills: 0, botCellKillsNoSplit: 0, minionSpawns: 0, minionVanish: 0, minionEaten: 0, allyFeeds: 0, allyOffers: 0, popFeeds: 0, virusEatenByBots: 0 }
@@ -235,49 +240,34 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     // Felles timer: egen splitt starter den på nytt; virus-sprekk og auto-split starter den bare hvis ingen går
     function startMergeTimerIfIdle(p) { if (w.tick >= p.mergeAt) resetMergeTimer(p); }
     function resetMergeTimer(p) {
-      p.mergeAt = w.tick + Math.ceil((cfg.MERGE_BASE + cfg.MERGE_PER_MASS * totalMass(p)) * 25);
-    }
-    // Klynge-merge: celler som rører hverandre (direkte eller i kjede) slås sammen i samme tick
-    function clusterMerge(p) {
-      const cs = p.cells.slice(), n = cs.length;
-      if (n < 2) return;
-      const parent = cs.map((_, i) => i);
-      const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-        if (Math.hypot(cs[i].x - cs[j].x, cs[i].y - cs[j].y) < cs[i].r + cs[j].r) parent[find(i)] = find(j);
-      }
-      const groups = new Map();
-      cs.forEach((c, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(c); });
-      for (const g of groups.values()) {
-        if (g.length < 2) continue;
-        let big = g[0], m = 0, x = 0, y = 0;
-        for (const c of g) { if (c.r > big.r) big = c; const cm = c.r * c.r; m += cm; x += c.x * cm; y += c.y * cm; }
-        big.x = x / m; big.y = y / m; big.r = Math.sqrt(m);
-        for (const c of g) if (c !== big) removeNode(c);
-        w.stats.merges++;
-      }
+      p.mergeAt = w.tick + Math.ceil(Math.min(cfg.MERGE_MAX, cfg.MERGE_BASE + cfg.MERGE_PER_MASS * totalMass(p)) * 25);
     }
     function splitPlayerCell(p, parent, angle, mass) {
       const size = Math.sqrt(mass * 100);
       const size1 = Math.sqrt(parent.r * parent.r - size * size);
-      if (!size1 || size1 < cfg.MIN_R) return null;
+      if (!size1 || size1 < cfg.MIN_R - 1e-9) return null;
       parent.r = size1;
       const nc = addCell(p, parent.x, parent.y, size);
       setBoost(nc, cfg.SPLIT_V * Math.pow(size, cfg.SPLIT_EXP), angle);
       return nc;
     }
+    // Én split-runde: største celler først, alle i retningen massesentrum -> målpunkt (rett strek).
+    // Ingen merge-timer eller cooldown blokkerer split; bare 16-grensen og minstemassen.
     function splitCells(p) {
-      const list = p.cells.slice();
-      let split = false;
-      for (const c of list) {
-        let dx = p.tx - c.x, dy = p.ty - c.y;
-        if (dx * dx + dy * dy < 1) { dx = 1; dy = 0; }
-        if (c.r < cfg.SPLIT_MIN_R) continue;
-        if (p.cells.length >= cfg.MAX_CELLS) continue;
-        const nc = splitPlayerCell(p, c, Math.atan2(dy, dx), massOf(c.r) * 0.5);
-        if (nc) { nc.splitAt = w.tick; split = true; }
+      if (p.cells.length >= cfg.MAX_CELLS) return 0;
+      const com = massCenter(p);
+      let dx = p.tx - com.x, dy = p.ty - com.y;
+      if (dx * dx + dy * dy < 1) { dx = 1; dy = 0; }
+      const angle = Math.atan2(dy, dx);
+      let n = 0;
+      for (const c of p.cells.slice().sort((a, b) => b.r - a.r)) {
+        if (p.cells.length >= cfg.MAX_CELLS) break;
+        if (c.r < cfg.SPLIT_MIN_R - 1e-9) continue;
+        const nc = splitPlayerCell(p, c, angle, massOf(c.r) * 0.5);
+        if (nc) { nc.splitAt = w.tick; n++; }
       }
-      if (split) resetMergeTimer(p);
+      if (n) resetMergeTimer(p);
+      return n;
     }
     function ejectMass(p) {
       if (p.lastEject !== null && w.tick - p.lastEject < cfg.EJECT_COOLDOWN) return;
@@ -374,7 +364,13 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       const d = Math.hypot(small.x - big.x, small.y - big.y);
       if (d >= big.r - small.r / cfg.EAT_DIV) return;
       if (small.owner && small.owner === big.owner) {
-        return; // egne celler slås sammen av clusterMerge
+        // vanlig merge: timer ute, ikke nysplittet, og overlapp nok (største r - minste r / 3)
+        if (w.tick < big.owner.mergeAt || age(small) < cfg.NO_COLLIDE_AGE || age(big) < cfg.NO_COLLIDE_AGE) return;
+        if (d >= big.r - small.r / cfg.MERGE_DEPTH_DIV) return;
+        w.mergeFx.push({ x: small.x, y: small.y, r: small.r, color: small.color, owner: small.owner, into: big });
+        big.r = Math.sqrt(big.r * big.r + small.r * small.r);
+        removeNode(small); w.stats.merges++;
+        return;
       } else if (small.owner && big.owner && small.owner.team && small.owner.team === big.owner.team) {
         return; // allierte spiser ikke hverandre (ingen dytting: stiv kollisjon gjelder bare egne celler)
       } else if (big.r < small.r * cfg.EAT_RATIO || !canEat(big, small)) return;
@@ -464,7 +460,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       p.color = hsl();
       addCell(p, pos.x, pos.y, rr);
       p.tx = pos.x; p.ty = pos.y; p.alive = true; p.maxMass = massOf(rr);
-      p.splitQueue = 0; p.lastEject = null; p.mergeAt = 0;
+      p.splitQueue = 0; p.splitToMax = false; p.splitRounds = 0; p.lastEject = null; p.mergeAt = 0;
       return p;
     }
     function populate() {
@@ -1047,6 +1043,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
 
     // ---------- tick ----------
     function step() {
+      w.mergeFx = [];
       const all = [w.cells, w.food, w.viruses, w.ejected];
       for (const list of all) for (const n of list) { n.vx = n.x - n.px; n.vy = n.y - n.py; n.px = n.x; n.py = n.y; n.pr = n.r; }
       if (w.cells.length) gridBuild();
@@ -1059,7 +1056,11 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       // input (split-kø prosesseres etter hverandre i samme tick)
       for (const p of w.players) {
         if (!p.alive) continue;
-        while (p.splitQueue > 0) { p.splitQueue--; splitCells(p); }
+        if (p.splitToMax) { // 16×: runder til 16 celler, ingen flere kan splittes, eller maks runder
+          const n = splitCells(p);
+          p.splitRounds++;
+          if (!n || p.cells.length >= cfg.MAX_CELLS || p.splitRounds >= SPLIT_MAX_ROUNDS) { p.splitToMax = false; p.splitQueue = 0; }
+        } else if (p.splitQueue > 0) { p.splitQueue--; splitCells(p); } // én split per tick
         if (p.ejectHeld || p.ejectOnce) { ejectMass(p); p.ejectOnce = false; }
       }
       for (const n of w.ejected) if (n.boost > 0) boostNode(n);
@@ -1074,7 +1075,6 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
         const cs = p.cells;
         for (let i = 0; i < cs.length; i++) for (let j = 0; j < cs.length; j++) if (i !== j) rigidOwn(cs[i], cs[j]);
       }
-      for (const p of w.players) if (p.cells.length > 1 && w.tick >= p.mergeAt) clusterMerge(p);
       gridBuild();
       const twoE = cfg.EJECT_R * 2;
       for (const e of w.ejected) {
@@ -1317,7 +1317,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
   }
   bindBtn('b-split', () => { me.splitQueue += 1; });
   bindBtn('b-x2', () => { me.splitQueue += 2; });
-  bindBtn('b-x16', () => { me.splitQueue += 4; });
+  bindBtn('b-x16', () => { me.splitToMax = true; me.splitRounds = 0; });
   bindBtn('b-feed', () => { me.ejectHeld = true; }, () => { me.ejectHeld = false; });
 
   window.addEventListener('keydown', e => {
@@ -1328,7 +1328,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     if (e.repeat) return;
     if (e.code === 'Space') { me.splitQueue += 1; e.preventDefault(); }
     else if (k === 'd') me.splitQueue += 2;
-    else if (k === 'q') me.splitQueue += 4;
+    else if (k === 'q') { me.splitToMax = true; me.splitRounds = 0; }
   });
   window.addEventListener('keyup', e => { if (me && e.key.toLowerCase() === 'w') me.ejectHeld = false; });
 
@@ -1554,6 +1554,19 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
       ctx.lineWidth = ms * 0.16; ctx.strokeText(t, x, yy); ctx.fillText(t, x, yy);
     }
   }
+  // merge-grafikk: den lille glir inn mot sentrum av den store og krymper (massen er allerede overført)
+  let ghosts = [];
+  function collectMergeFx(now) { for (const e of world.mergeFx) ghosts.push({ ...e, t0: now }); }
+  function drawGhosts(alpha) {
+    const now = performance.now();
+    ghosts = ghosts.filter(g => now - g.t0 < MERGE_FX_MS && !g.into.removed);
+    for (const g of ghosts) {
+      const t = (now - g.t0) / MERGE_FX_MS, e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const b = g.into, bx = b.px + (b.x - b.px) * alpha, by = b.py + (b.y - b.py) * alpha;
+      const r = g.r * (1 - e);
+      if (r > 0.5) drawCell({ type: T.PLAYER, color: g.color, owner: g.owner, r }, g.x + (bx - g.x) * e, g.y + (by - g.y) * e, r, cam.zoom);
+    }
+  }
   function render(alpha, dt) {
     const f = followed();
     if (f) {
@@ -1595,23 +1608,12 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
         vis.push({ n, x, y, r });
       }
     };
+    drawGhosts(alpha);
     collect(world.ejected); collect(world.viruses); collect(world.cells);
     vis.sort((a, b) => a.r - b.r);
     for (const v of vis) {
       if (v.n.type === T.VIRUS) drawVirus(v.x, v.y, v.r);
       else drawCell(v.n, v.x, v.y, v.r, z);
-    }
-    // nedtelling til merge over min største celle
-    if (me && me.alive && me.cells.length > 1 && world.tick < me.mergeAt) {
-      let big = me.cells[0];
-      for (const c of me.cells) if (c.r > big.r) big = c;
-      const x = big.px + (big.x - big.px) * alpha, y = big.py + (big.y - big.py) * alpha, r = big.pr + (big.r - big.pr) * alpha;
-      const secs = Math.ceil((me.mergeAt - world.tick) * CFG.TICK_MS / 1000);
-      const fs = 16 / z;
-      ctx.font = `800 ${fs}px -apple-system, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-      ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.2; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
-      const t = `⏱ ${secs}s`;
-      ctx.strokeText(t, x, y - r - 6 / z); ctx.fillText(t, x, y - r - 6 / z);
     }
     // joystick (skjermkoordinater)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1633,7 +1635,7 @@ const BOT_TAGS = ['MK', 'TEAM', 'XO', 'GG', 'UFO', 'ZZ', 'NB', 'OK'];
     const dt = Math.min(now - last, 250);
     last = now; acc += dt;
     let steps = 0;
-    while (acc >= CFG.TICK_MS && steps < 5) { applyInput(); world.step(); acc -= CFG.TICK_MS; steps++; }
+    while (acc >= CFG.TICK_MS && steps < 5) { applyInput(); world.step(); collectMergeFx(now); acc -= CFG.TICK_MS; steps++; }
     if (acc >= CFG.TICK_MS) acc = 0;
     render(acc / CFG.TICK_MS, dt);
     hudTimer += dt;
